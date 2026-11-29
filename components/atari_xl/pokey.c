@@ -70,6 +70,7 @@ static void polys_init(void)
 /* ---- CPU side ---- */
 
 #define KEY_QUEUE   64
+#define TYPE_MAX    1024        /* typed text waiting at most (a power of two) */
 
 typedef struct {
     uint8_t audf[4], audc[4], audctl, skctl, irqen;
@@ -89,9 +90,11 @@ typedef struct {
     /* keyboard events from other tasks: key | 0x80 when down */
     volatile uint8_t queue[KEY_QUEUE];
     volatile uint32_t q_head, q_tail;
-    /* typing */
-    char text[1024];
-    volatile int text_pos, text_len;
+    /* typing: xl_type() adds at text_in, the emulation types from text_out
+     * (counts that run on)
+     */
+    char text[TYPE_MAX];
+    uint32_t text_in, text_out;
     int type_phase;                     /* frames into the current character */
     int type_key;
     bool type_shift;
@@ -444,7 +447,7 @@ static void key_event(uint8_t key, bool down)
  */
 static void typing(void)
 {
-    if (pk.text_pos >= pk.text_len) {
+    if (pk.text_out == __atomic_load_n(&pk.text_in, __ATOMIC_ACQUIRE)) {
         return;
     }
     if (pk.type_phase == 0 && xl_peek(0x02FC) != 0xFF) {
@@ -452,7 +455,7 @@ static void typing(void)
     }
     if (pk.type_phase == 0) {
         bool shift;
-        int key = xl_ascii_key(pk.text[pk.text_pos], &shift);
+        int key = xl_ascii_key(pk.text[pk.text_out % TYPE_MAX], &shift);
         pk.type_key = key;
         pk.type_shift = shift;
         if (key >= 0) {
@@ -469,7 +472,7 @@ static void typing(void)
     }
     if (++pk.type_phase == 6) {
         pk.type_phase = 0;
-        pk.text_pos++;
+        __atomic_store_n(&pk.text_out, pk.text_out + 1, __ATOMIC_RELEASE);
     }
 }
 
@@ -487,15 +490,16 @@ void pokey_frame(void)
 
 void xl_type(const char *text)
 {
-    pk.text_len = 0;
-    size_t n = strlen(text);
-    if (n >= sizeof(pk.text)) {
-        n = sizeof(pk.text) - 1;
+    uint32_t in = pk.text_in;
+    for (; *text && in - __atomic_load_n(&pk.text_out, __ATOMIC_ACQUIRE) < TYPE_MAX; text++) {
+        pk.text[in++ % TYPE_MAX] = *text;
     }
-    memcpy(pk.text, text, n);
-    pk.text_pos = 0;
-    pk.type_phase = 0;
-    pk.text_len = (int)n;
+    __atomic_store_n(&pk.text_in, in, __ATOMIC_RELEASE);
+}
+
+bool xl_typing(void)
+{
+    return __atomic_load_n(&pk.text_in, __ATOMIC_ACQUIRE) != __atomic_load_n(&pk.text_out, __ATOMIC_ACQUIRE);
 }
 
 int xl_ascii_key(char c, bool *shift)

@@ -64,7 +64,8 @@ Console commands: the shared ones (`s` `L` `r` `F` `t` `i` `p`, see
 Atari's (`main/main.c`): `k <hex>` tap a key (POKEY code: 0C Return, 21
 Space, 3F A), `K <hex> 0|1` (40 Shift, 41 Ctrl, 42 Break, 43 Start, 44
 Select, 45 Option), `T <text>` type (`\n` is Return; one key every few
-frames, each waiting for the OS to take the last: a long text takes ~10 s),
+frames, each waiting for the OS to take the last: a long text takes ~10 s;
+after what's still being typed),
 `j <port> <bits>` joystick (1 up 2 down 4 left 8 right 16 fire), `W` the
 Reset key, `P <0|1>` the SIO patch, `R <model> [tv]` restart as 0 800XL, 1
 130XE; tv 0 PAL, 1 NTSC. Touches: Start `t 850 532` (MaTouch), `t 1065 637`

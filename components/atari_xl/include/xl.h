@@ -163,10 +163,13 @@ enum {
 void xl_key(uint8_t key, bool down);
 void xl_keys_up(void);
 
-/* Type text: one key every few frames. ASCII, '\n' is Return. Replaces
- * what's still queued.
+/* Type text: one key every few frames, after what's still being typed
+ * (1024 characters waiting at most: the rest left out). ASCII, '\n' is
+ * Return.
  */
 void xl_type(const char *text);
+/* Whether a key of typed text is still to come or still down */
+bool xl_typing(void);
 
 /* The key code for an ASCII character (*shift: with Shift); -1 if none */
 int xl_ascii_key(char c, bool *shift);

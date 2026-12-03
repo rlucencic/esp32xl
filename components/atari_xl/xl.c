@@ -186,6 +186,16 @@ static void XL_HOT bus_write(void *ctx, uint16_t a, uint8_t v)
     }
 }
 
+void xl_cpu_write(uint16_t a, uint8_t v)
+{
+    uint8_t *w = xl.cpu.wr[a >> 8];
+    if (w) {
+        w[a & 0xFF] = v;
+    } else {
+        bus_write(NULL, a, v);
+    }
+}
+
 /* ---- Lines and DMA ---- */
 
 static void begin_line(void)
@@ -290,11 +300,19 @@ void xl_wsync(void)
 static void run_cpu(uint64_t until)
 {
     m6502_t *c = &xl.cpu;
+    if (xl.xex && c->pc == xl.sio_entry) {
+        xex_sio_stop(c);                    /* (there by a debugger's step: not stopped) */
+    }
     c->until = until;
     c->stall_from = stall_point(c->cycles);
     m6502_run(c);
-    if (c->pc == xl.sio_entry && xl.sio_patch) {
-        sio_patch(c);
+    if (c->pc == xl.sio_entry) {
+        if (xl.xex && xex_sio_stop(c)) {
+            return;
+        }
+        if (xl.sio_patch) {
+            sio_patch(c);
+        }
     }
 }
 
@@ -363,6 +381,7 @@ void xl_reset(void)
     sio_reset();
     pia_reset();
     xl.option_frames = xl.cfg.basic ? 0 : 150;
+    xex_reset();
     cpu_reset();
 }
 
@@ -375,6 +394,7 @@ static void warm_reset_now(void)
 {
     antic_reset();
     pia_reset();
+    xex_warm_reset();
     cpu_reset();
 }
 

@@ -13,7 +13,7 @@
  * Disk drives D1: and D2: answer on the SIO bus at POKEY level, so custom
  * loaders work; calls to the OS's SIO routine are served directly (fast
  * loading) unless turned off. Images: .ATR (128 or 256 byte sectors) and
- * .XFD.
+ * .XFD. Programs (.XEX) are launched without DOS, as DOS 2.5 loads them.
  *
  * Platform independent: the caller provides the ROMs and the big buffers
  * and drives the emulation one video frame at a time.
@@ -149,6 +149,37 @@ typedef struct {
 } xl_disk_status_t;
 
 void xl_disk_status(xl_disk_status_t *status);
+
+/* ---- Programs: Atari DOS binary files (.XEX .COM .EXE) without DOS ----
+ *
+ * xl_xex_launch() power-cycles the Atari with BASIC off and, when the OS
+ * boots, loads the file as DOS 2.5's loader would: the segments in order,
+ * each INIT routine after its segment, then RUN (docs/xex-launch-2026-12-03.md).
+ * False, and nothing done, without the $FFFF header. The caller keeps the
+ * file until xl_xex_loading() is false; xl_reset() (a plain power cycle:
+ * the debugger's) forgets a launch. Not while xl_run_frame() runs.
+ */
+enum {
+    XL_XEX_NONE,                /* no launch since the last power cycle */
+    XL_XEX_WAITING,             /* for the OS's boot */
+    XL_XEX_LOADING,             /* segments and INIT routines */
+    XL_XEX_RUN,                 /* RUN called */
+    XL_XEX_OVER,                /* loaded, no RUN (none, or the error), on at DOSVEC */
+    XL_XEX_RESET,               /* the Reset key came while loading or running */
+};
+
+typedef struct {
+    int state;                  /* XL_XEX_* */
+    uint32_t segments, bytes;   /* loaded so far */
+    uint32_t inits;             /* INIT routines called */
+    uint16_t init, run;         /* the last INIT's address, RUN's */
+    int error;                  /* 136: the file ends inside a segment (no RUN) */
+} xl_xex_status_t;
+
+bool xl_xex_valid(const uint8_t *file, size_t size);
+bool xl_xex_launch(const uint8_t *file, size_t size);
+bool xl_xex_loading(void);
+void xl_xex_status(xl_xex_status_t *status);
 
 /* ---- Keyboard, console keys and joysticks: safe from another task ----
  *

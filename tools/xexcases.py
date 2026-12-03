@@ -5,8 +5,18 @@
                                                 out/dos.xfd: the DOS disk with them all
     xexcases.py dup <xl_host> <os.rom> <out>    each through DUP's L (binary load)
     xexcases.py autorun <xl_host> <os.rom> <out>  each as AUTORUN.SYS, loaded at boot
+    xexcases.py native <xl_host> <os.rom> <out> each launched by the firmware's loader (XL_XEX)
+    xexcases.py check <xl_host> <os.rom> <out>  dup against native: the same routines with the
+                                                same bytes, the same data, the same outcome
     xexcases.py survey <folder>                 real files parsed by DOS 2.5's rules: how
                                                 often each case comes up
+    xexcases.py smoke <xl_host> <os.rom> <folder> <out> [frames]
+                                                (XL_BASIC=<basic.rom> as on the boards: the ROM
+                                                there, off at the start, PORTB can turn it on)
+                                                each file launched natively (8 at once), pictures
+                                                at 300, 900 and the end; flags: refused, ERROR
+                                                136, the CPU jammed, the Self Test reached, a
+                                                blank or a still picture; out/flags.txt
 
 Each case's routines log to page 6 as they run: $0600 the bytes logged, then
 nine a call: the routine's letter, the byte at $4000 (what the segments
@@ -62,7 +72,30 @@ def code():
     out = bytearray(log.ljust(0x50, b"\xea"))
     for k, letter in enumerate("ABCD"):
         out += routine(letter).ljust(16, b"\xea")
+    out += sio_init(False).ljust(0x40, b"\xea")      # CODE + $90: JSR SIOV, then B
+    out += sio_init(True).ljust(0x40, b"\xea")       # CODE + $D0: $42 at DATA, then JMP SIOV
     return bytes(out)
+
+
+def sio_init(tail):
+    """An INIT routine calling SIO itself: a status to D4: (no drive there: the
+    same answer under DOS and natively), then its status logged by B; or, as
+    a tail call (JMP SIOV), $42 put at DATA first"""
+    dcb = [(0x0300, 0x31), (0x0301, 0x04), (0x0302, 0x53), (0x0303, 0x40), (0x0304, 0xEA), (0x0305, 0x02),
+           (0x0306, 0x01), (0x0308, 0x04), (0x0309, 0x00)]
+    b = bytearray()
+    if tail:
+        b += bytes([0xA9, 0x42, 0x8D]) + word(DATA)          # LDA #$42 / STA DATA
+    for a, v in dcb:
+        b += bytes([0xA9, v, 0x8D]) + word(a)                # LDA #v / STA a
+    if tail:
+        b += bytes([0x4C]) + word(0xE459)                    # JMP SIOV
+    else:
+        b += bytes([0x20]) + word(0xE459)                    # JSR SIOV
+        b += bytes([0x8C]) + word(DATA)                      # STY DATA (the status)
+        b += bytes([0x4C]) + word(addr("B"))                 # JMP B (its RTS: the INIT's)
+    assert len(b) <= 0x40
+    return bytes(b)
 
 
 def addr(letter):
@@ -89,6 +122,9 @@ CASES = {
     # an $FFFF before every segment
     "headers": seg(LOG, [0], True) + seg(CODE, code(), True) + seg(DATA, [0x77], True)
                + seg(RUNAD, word(addr("C")), True),
+    # INIT routines calling SIO themselves: JSR SIOV inside, JMP SIOV as their end
+    "initsio": b"\xff\xff" + body() + seg(INITAD, word(CODE + 0x90)) + seg(RUNAD, word(addr("C"))),
+    "initjmp": b"\xff\xff" + body() + seg(INITAD, word(CODE + 0xD0)) + seg(RUNAD, word(addr("C"))),
     # neither: loaded, not run
     "norun": b"\xff\xff" + body() + seg(DATA, [0x88]),
     # malformed: no $FFFF first
@@ -264,12 +300,33 @@ def survey(folder):
 
 # ---- Running ----
 
-def host_run(host, rom, disk, script, frames):
-    env = dict(os.environ, XL_DISK1=disk, XL_SCRIPT=script)
-    env.pop("XL_NOPATCH", None)
-    env.pop("XL_BASIC", None)
+def host_run(host, rom, disk, script, frames, xex=None):
+    env = dict(os.environ, XL_SCRIPT=script)
+    for k in ("XL_NOPATCH", "XL_BASIC", "XL_DISK1", "XL_XEX"):
+        env.pop(k, None)
+    if disk:
+        env["XL_DISK1"] = disk
+    if xex:
+        env["XL_XEX"] = xex
     r = subprocess.run([host, rom, str(frames), os.devnull], env=env, capture_output=True, text=True)
     return r.stdout + r.stderr
+
+
+def outcome(name, out):
+    """What a run did: the routines (letter and byte), $4000, $4200's bytes, how it ended"""
+    m = re.search(r"\$0600:((?: [0-9A-F]{2})+)", out)
+    log = bytes(int(x, 16) for x in m.group(1).split()) if m else b""
+    n = log[0] if log else 0
+    calls = [(chr(log[i]), log[i + 1]) for i in range(1, 1 + n, 9) if len(log[i:i + 9]) == 9]
+    d = re.search(r"\$4000: ([0-9A-F]{2})", out)
+    t = re.search(r"\$4200:((?: [0-9A-F]{2})+)", out)
+    if "BAD LOAD FILE" in out or "not an Atari binary file" in out:
+        end = "refused"
+    elif re.search(r"ERROR-\s+136|ERROR 136", out):
+        end = "ERROR 136"
+    else:
+        end = "normal"
+    return calls, d.group(1) if d else None, t.group(1).strip() if t else None, end
 
 
 def report(name, out):
@@ -293,10 +350,80 @@ def report(name, out):
         print(f"    | {l.strip()}")
 
 
+def smoke_one(job):
+    host, rom, path, out, frames = job
+    os.makedirs(out, exist_ok=True)
+    shots = [300, 900, frames]
+    script = os.path.join(out, "s.txt")
+    with open(script, "w") as f:
+        for t in shots:
+            f.write(f"{t} shot {os.path.join(out, f'{t}.ppm')}\n")
+    env = dict(os.environ, XL_XEX=path, XL_SCRIPT=script, XL_STATUS="1")
+    for k in ("XL_NOPATCH", "XL_DISK1"):       # (XL_BASIC kept: the ROM there, as on the boards)
+        env.pop(k, None)
+    try:
+        r = subprocess.run([host, rom, str(frames + 1), os.devnull], env=env, capture_output=True, text=True,
+                           timeout=300)
+        log = r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        log = "timeout"
+    open(os.path.join(out, "log.txt"), "w").write(log)
+    flags = []
+    if "not an Atari binary file" in log:
+        flags.append("refused")
+    if "ERROR 136" in log:
+        flags.append("ERROR 136")
+    if "RUN returned" in log:
+        flags.append("RUN returned")
+    elif "; no RUN" in log:
+        flags.append("no RUN")
+    if "jammed" in log:
+        flags.append("jammed")
+    if log == "timeout":
+        flags.append("timeout")
+    st = re.findall(r"PORTB \$([0-9A-F]{2}) .*DL \$([0-9A-F]{4})", log)
+    if st:
+        pb, dl = int(st[-1][0], 16), int(st[-1][1], 16)
+        if not pb & 0x80 and pb & 0x01 and 0x5000 <= dl < 0x5800:
+            flags.append("Self Test")
+    try:
+        from PIL import Image
+        pics = [Image.open(os.path.join(out, f"{t}.ppm")).convert("RGB") for t in shots]
+        if len(pics[-1].getcolors(4) or [0, 0]) == 1:
+            flags.append("blank")
+        if pics[-2].tobytes() == pics[-1].tobytes():
+            flags.append("still")
+    except Exception:
+        flags.append("no picture")
+    return os.path.basename(path), flags
+
+
+def smoke(argv):
+    host, rom, folder, out = (os.path.abspath(a) for a in argv[2:6])
+    frames = int(argv[6]) if len(argv) > 6 else 1800
+    names = sorted(f for f in os.listdir(folder) if os.path.isfile(os.path.join(folder, f)))
+    jobs = [(host, rom, os.path.join(folder, n), os.path.join(out, f"{i:04d}"), frames) for i, n in enumerate(names)]
+    from multiprocessing import Pool
+    with Pool(8) as pool:
+        results = pool.map(smoke_one, jobs)
+    counts = {}
+    with open(os.path.join(out, "flags.txt"), "w") as f:
+        for i, (name, flags) in enumerate(results):
+            f.write(f"{i:04d} {name}: {', '.join(flags) or '-'}\n")
+            for fl in flags or ["none"]:
+                counts[fl] = counts.get(fl, 0) + 1
+    print(f"{len(results)} files, {frames} frames each")
+    for k in sorted(counts, key=lambda k: -counts[k]):
+        print(f"  {counts[k]:5d}  {k}")
+
+
 def main(argv):
     what = argv[1]
     if what == "survey":
         survey(argv[2])
+        return 0
+    if what == "smoke":
+        smoke(argv)
         return 0
     if what == "make":
         src, out = argv[2], argv[3]
@@ -313,20 +440,45 @@ def main(argv):
         print(f"{len(CASES)} cases in {out}")
         return 0
     host, rom, out = (os.path.abspath(a) for a in argv[2:5])
+    if what == "check":
+        bad = 0
+        for name in CASES:
+            a = outcome(name, run_case("dup", name, host, rom, out))
+            b = outcome(name, run_case("native", name, host, rom, out))
+            same = a == b
+            bad += not same
+            calls = " ".join(f"{c}${v:02X}" for c, v in b[0]) or "-"
+            print(f"{name:10s} {'same' if same else 'DIFFERENT'}: {calls}, $4000 ${b[1]}, {b[3]}"
+                  + ("" if same else f"  (DOS: {' '.join(f'{c}${v:02X}' for c, v in a[0]) or '-'}, "
+                                     f"$4000 ${a[1]}, $4200 {a[2]}, {a[3]}; native $4200 {b[2]})"))
+        print(f"{len(CASES) - bad} of {len(CASES)} as DOS 2.5")
+        return 1 if bad else 0
     for name in CASES:
-        script = os.path.join(out, f"{what}-{name}.txt")
-        if what == "dup":
-            disk = os.path.join(out, "run.xfd")
-            shutil.copy(os.path.join(out, "dos.xfd"), disk)
-            lines = ["250 type L\\n", f"330 type {name.upper()[:8]}.XEX\\n", "700 dump 0600 64", "700 dump 4000 1",
-                     "700 dump 4200 8", "700 text"]
-        else:
-            disk = os.path.join(out, "run.xfd")
-            shutil.copy(os.path.join(out, f"auto-{name}.xfd"), disk)
-            lines = ["400 dump 0600 64", "400 dump 4000 1", "400 dump 4200 8", "400 text"]
-        open(script, "w").write("\n".join(lines) + "\n")
-        report(name, host_run(host, rom, disk, script, 701 if what == "dup" else 401))
+        report(name, run_case(what, name, host, rom, out))
     return 0
+
+
+def run_case(what, name, host, rom, out):
+    script = os.path.join(out, f"{what}-{name}.txt")
+    xex = None
+    if what == "native":
+        disk = None
+        xex = os.path.join(out, name + ".xex")
+        lines = ["300 dump 0600 64", "300 dump 4000 1", "300 dump 4200 8", "300 text"]
+        frames = 301
+    elif what == "dup":
+        disk = os.path.join(out, "run.xfd")
+        shutil.copy(os.path.join(out, "dos.xfd"), disk)
+        lines = ["250 type L\\n", f"330 type {name.upper()[:8]}.XEX\\n", "700 dump 0600 64", "700 dump 4000 1",
+                 "700 dump 4200 8", "700 text"]
+        frames = 701
+    else:
+        disk = os.path.join(out, "run.xfd")
+        shutil.copy(os.path.join(out, f"auto-{name}.xfd"), disk)
+        lines = ["400 dump 0600 64", "400 dump 4000 1", "400 dump 4200 8", "400 text"]
+        frames = 401
+    open(script, "w").write("\n".join(lines) + "\n")
+    return host_run(host, rom, disk, script, frames, xex)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>An Atari 800XL or 130XE on a 7-inch ESP32-S3 touch-screen board or an M5Stack Tab5.</b><br>
-  6502C with ANTIC's DMA to the cycle, GTIA with all its modes, POKEY sound, disk drives D1: and D2: with ATR and XFD images, Bluetooth keyboard.
+  6502C with ANTIC's DMA to the cycle, GTIA with all its modes, POKEY sound, disk drives D1: and D2: with ATR and XFD images, XEX programs launched without DOS, Bluetooth keyboard.
 </p>
 
 <p align="center">
@@ -92,6 +92,10 @@ core this one shares with the Commodores and the Electron.
   whole bus, byte by byte at 19,200 baud
 - **New blank disks**: 90 KB single, 130 KB enhanced (1050) or 180 KB double
   density, ready for DOS to format
+- **Programs** (`.XEX`, `.COM`, `.EXE`: Atari DOS binary files) in the
+  Program slot beside the drives start without a DOS disk: the Atari is
+  switched off and on with BASIC off, and the file is loaded as DOS 2.5
+  loads it (its INIT parts too), at once
 
 **Around it**
 - **Setup screen** before the Atari starts, and any time while it runs (hold
@@ -175,6 +179,7 @@ them.
 | Change the model, TV or BASIC | On the setup screen; **Restart** applies it |
 | Boot a disk | Insert it into **D1:** (setup screen's Disks page, or the web page), then **Reset** on the setup screen: a cold start, as switching the Atari off and on. Most games want BASIC off |
 | Use DOS 2.5 | Boot its disk; **A** and Return lists the directory, **L** loads a binary file, **B** goes to BASIC |
+| Run a program (.XEX) | Insert it into **Program** (setup screen's Disks page, or the web page): it starts at once, and at each Reset until it's ejected |
 | Load a BASIC program | `RUN "D:NAME.BAS"` (or `LOAD`, `ENTER` for listings) |
 | Make a new disk | **New** next to D1: or D2: on the drives page, or on the web page; then format it in DOS (DOS 2.5: **I**) |
 | Self Test | `BYE` in BASIC, or start with BASIC off and no disk |
@@ -274,10 +279,14 @@ options and the lessons learned along the way.
   not been tried on it by hand yet.
 - Tested so far with BASIC, the Self Test, Atari DOS 2.5 (formatting and
   copying too), MyDOS 4.50 in double density, the 130XE's banks and a few
-  graphics demos; of games only Jumpman, on the desktop build, through both
-  disk paths (`tools/sioreplay.py`).
-- No cartridges, `.XEX` or `.CAS` files, no copy-protected disk images
-  (`.ATX`, `.PRO`); no cassette, printer or 850 interface.
+  graphics demos; of games Jumpman through both disk paths
+  (`tools/sioreplay.py`) and 2332 XEX files launched (`tools/xexcases.py`),
+  on the desktop build.
+- Programs started from the Program slot have no DOS: the few that open
+  files through it (a directory, a level from disk) need a DOS disk with
+  the file on it, loaded from DOS.
+- No cartridges or `.CAS` files, no copy-protected disk images (`.ATX`,
+  `.PRO`); no cassette, printer or 850 interface.
 - ANTIC reads its registers as a line begins: a change in the middle of a
   line (a new character set, scrolling) shows from the next line. NTSC
   colour artefacts in high resolution aren't shown.

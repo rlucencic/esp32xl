@@ -65,6 +65,7 @@ typedef struct {
     bool sio_patch;
     int option_frames;                  /* OPTION held this many more frames (BASIC off) */
     uint16_t dlist_frame;               /* ANTIC's display list as this frame began (the status) */
+    bool xex;                           /* a program's loader watches the SIO entry (xex.c) */
 } xl_t;
 
 extern xl_t xl;
@@ -88,6 +89,10 @@ static inline void xl_event_at(uint64_t t)
 
 void xl_update_irq(void);               /* POKEY's or the PIA's IRQ changed */
 void xl_wsync(void);                    /* a write to WSYNC */
+/* A byte written as the CPU would write it, now: RAM through the memory
+ * map (the 130XE's banks), ROM ignoring it, I/O registers getting it
+ */
+void xl_cpu_write(uint16_t address, uint8_t v);
 
 /* ---- antic.c ---- */
 
@@ -189,9 +194,19 @@ void sio_command_line(bool asserted);   /* PIA CB2 (asserted = low) */
 void sio_from_computer(uint8_t byte);   /* POKEY sent a byte (its stop bit, now) */
 uint64_t sio_next_event(void);
 void sio_events(uint64_t now);
+extern bool xl_sio_log;                 /* log every command (XL_SIOLOG; xex.c: each INIT) */
 /* The OS's SIO routine was called: serve it if it's for a drive; true if done */
 bool sio_patch(m6502_t *cpu);
 int sio_busy_drive(void);
+
+/* ---- xex.c: programs loaded without DOS ---- */
+
+void xex_reset(void);                   /* a power cycle: no launch */
+void xex_warm_reset(void);              /* the Reset key: the loader stops watching */
+/* The CPU is at the SIO entry with xl.xex set: true if that was the
+ * loader's business (the OS's boot taken over, an INIT or RUN returning)
+ */
+bool xex_sio_stop(m6502_t *cpu);
 
 /* ---- disk.c: ATR/XFD images ---- */
 

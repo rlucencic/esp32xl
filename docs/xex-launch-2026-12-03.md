@@ -1,9 +1,10 @@
-# A native XEX launch: the scope (2026-12-03)
+# A native XEX launch (2026-12-03)
 
 An Atari DOS binary file (`.XEX`, `.COM`, `.EXE`) started by the firmware
-itself, without a DOS disk: TODO's first item. This records the reference
-measured (DOS 2.5's own loader on the host), how real files use the format,
-and the decisions for the implementation (now TODO 1).
+itself, without a DOS disk. This records the reference measured (DOS 2.5's
+own loader on the host), how real files use the format, the decisions, and
+how the implementation (`components/atari_xl/xex.c`, the Program slot in
+`main/main.c`) was checked: at the end.
 
 ## The format, and DOS 2.5's loader as the reference
 
@@ -122,17 +123,18 @@ launches the program again while it is in its slot.
 `accepts()` per drive, as esp32cbm's): `.xex`, `.com`, `.exe`. Inserting
 one launches it; NVS keeps it, so it launches at each start as a disk in
 D1: boots, until ejected. The file is read into PSRAM for the load (1 MB at
-most) and freed when RUN begins. The web page's machine card gets a
-Program row: the segments, the INITs, the run address, or DOS's error.
+most) and freed when RUN begins. The web page shows the slot's state
+under its drives (the Program drive's detail): the segments, the INITs,
+the run address, or DOS's error.
 
 **The debugger**: emudbg's reset stays `xl_reset()`, a plain power cycle
 that also cancels a launch, so the VS Code extension's own XEX load
 (reset, 150 frames, the segments written, PC at RUNAD; INIT not run, its
 notes say so) works as before. The firmware's INIT and RUN run on the CPU
 inside the frame loop: breakpoints in them hit; stepping over an INIT's
-RTS shows PC at the SIO entry ($C933 on rev. 2) until the machine runs on
-and the loader carries on (it also checks before running, so a debugger's
-continue from there is safe). Handing the extension's XEX to the
+RTS stops the CPU at the SIO entry, the loader carries on there, and the
+step ends on the loader's next call (the next INIT, RUN). (The loader also
+looks before running, should the PC be left at the SIO entry.) Handing the extension's XEX to the
 firmware's loader, to run INITs from the debugger, would be a protocol
 command of its own: later, if wanted.
 
@@ -161,3 +163,38 @@ and the POKEY path; the cost is a flag tested at the SIO stops.
 
 Size: medium (the loader ~300 lines, the slot and status in `main.c`, the
 host's options, the checks).
+
+## The implementation, checked (2026-12-03, host)
+
+- **The reference cases**: `xexcases.py check` runs each through DUP's L
+  and through `XL_XEX`: 13 of 13 the same (the routines in order with the
+  same bytes, `truncdata`'s 5 bytes, refused, ERROR 136 or a normal end),
+  two of them INIT routines calling SIO themselves (`JSR SIOV`, and `JMP
+  SIOV` as their end: SIO's RTS then is the INIT's return). Through
+  `XL_NOPATCH` the same (the boot's command and the INIT's own SIO through
+  POKEY's serial port).
+- **The 2332 files** (`smoke`, 1800 frames each, the BASIC ROM there and
+  off as on the boards): 56 flagged. 43 of them fit beside DOS 2.5 as
+  AUTORUN.SYS (11 load over DOS's memory, 2 are too big for its disk):
+  DOS jams on the same 8, shows the same black screens, DUP's menu where
+  the loader goes to the Self Test (no RUN: utilities started by DUP's M;
+  ERROR 136; RUN returning), and the rest alike but for when their
+  pictures are caught (an effect drawn every third frame) and Megaforce's
+  background colour (a segment sets its shadow, and RUN turns NMIs off
+  before a VBI copies it: under DOS the load gave it the time). Juggler
+  and Rotator want a 130XE and run on one (75 KB into its banks through
+  PORTB segments); FreeMon and Turbo-BASIC's compiler list `D1:*.*`: they
+  need DOS. Without the BASIC ROM, 221 BASIC programs packed as XEX
+  (their loader turns BASIC on through PORTB) jam at $BC23: the boards
+  always have the ROM.
+- **The debugger** (the host's port): a breakpoint in an INIT under the
+  loader stops there at frame 86 with its segment's byte; `next` and
+  `step` work, stepping the RTS ends on the next INIT; RUN's breakpoint
+  follows; the debugger's reset is a plain power cycle (nothing launched
+  after it). The extension's own launch replayed over the protocol (reset,
+  150 frames, the segment written, PC set) runs `hello.xex` as before.
+- **The boot**: DOS 2.5, MyDOS and the two demo disks, with and without
+  the patch, at frames 100-900, and Jumpman's replay through both SIO
+  paths (162 pictures, both recordings): the same as the build before.
+- **The firmware**: both boards build; not flashed (no board attached).
+

@@ -5,10 +5,14 @@
  *
  * Environment:
  *   XL_BASIC=<basic.rom>     BASIC on (else off: OPTION held at start)
+ *   XL_OPTION=1              with XL_BASIC: the ROM there but off (OPTION held), as
+ *                            on the boards with BASIC off
  *   XL_MODEL=130xe           (else 800XL)
  *   XL_NTSC=1                (else PAL)
  *   XL_DISK1=, XL_DISK2=     disk images
  *   XL_NOPATCH=1             no SIO patch: disks through POKEY only
+ *   XL_XEX=<file>            launch an Atari DOS binary (.XEX .COM .EXE): BASIC off,
+ *                            loaded at the OS's boot without DOS (xex.c)
  *   XL_SCRIPT=<file>         lines "<frame> <command> ...":
  *                              type <text> (\n is Return), key <hex> 0|1,
  *                              start|select|option|shift|ctrl|break 0|1,
@@ -16,7 +20,8 @@
  *                              insert <drive 1-2> <path>, eject <drive>,
  *                              reset, warm, peek <hex>, dump <hex> <n>, flush,
  *                              poke <hex> <hex> (main RAM's byte: no I/O, no ROM),
- *                              regs (ANTIC, GTIA, POKEY, the display list)
+ *                              regs (ANTIC, GTIA, POKEY, the display list),
+ *                              xex <file> (launch it now: a power cycle)
  *   XL_TEXT=1                print the screen text at the end
  *   XL_WAV=<file>            write the sound
  *   XL_TRACE=<hex pc>:<n>    print n instructions from when pc is reached
@@ -34,6 +39,31 @@
 #include "emudbg.h"
 
 static uint8_t *s_ram;                  /* the machine's RAM (the script's poke) */
+
+/* A program launched (kept for good: the host's runs are short) */
+static void launch(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "can't open %s\n", path);
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *buf = n > 0 ? malloc((size_t)n) : NULL;
+    if (!buf || fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        fprintf(stderr, "can't read %s\n", path);
+        fclose(f);
+        free(buf);
+        return;
+    }
+    fclose(f);
+    if (!xl_xex_launch(buf, (size_t)n)) {
+        printf("host: %s: not an Atari binary file (no $FFFF first)\n", path);
+        free(buf);
+    }
+}
 
 static uint8_t *load_file(const char *path, size_t want)
 {
@@ -207,6 +237,8 @@ static void run_script(uint32_t frame)
             unsigned a = 0, v = 0;
             sscanf(l->arg, "%x %x", &a, &v);
             s_ram[a & 0xFFFF] = (uint8_t)v;
+        } else if (!strcmp(l->cmd, "xex")) {
+            launch(l->arg);
         } else if (!strcmp(l->cmd, "dump")) {
             unsigned a = 0, n = 16;
             sscanf(l->arg, "%x %u", &a, &n);
@@ -258,7 +290,7 @@ int main(int argc, char **argv)
     cfg.os = load_file(argv[1], 16384);
     if (getenv("XL_BASIC")) {
         cfg.basic_rom = load_file(getenv("XL_BASIC"), 8192);
-        cfg.basic = true;
+        cfg.basic = !getenv("XL_OPTION");
     }
     cfg.sio_patch = !getenv("XL_NOPATCH");
     cfg.ram = s_ram = calloc(1, 128 * 1024);
@@ -274,7 +306,6 @@ int main(int argc, char **argv)
         }
     }
     if (getenv("XL_SIOLOG")) {
-        extern bool xl_sio_log;
         xl_sio_log = true;
     }
     if (getenv("XL_TRACE")) {
@@ -298,6 +329,9 @@ int main(int argc, char **argv)
     if (getenv("XL_SCRIPT")) {
         load_script(getenv("XL_SCRIPT"));
     }
+    if (getenv("XL_XEX")) {
+        launch(getenv("XL_XEX"));
+    }
     emudbg_host_run("XL_DEBUG", xl_run_frame, xl_screen_hz());
     long samples = 0;
     for (int f = 0; f < frames; f++) {
@@ -319,6 +353,9 @@ int main(int argc, char **argv)
         }
     }
     run_script(frames);
+    if (xl.cpu.jammed) {
+        printf("host: the CPU jammed at $%04X\n", xl.cpu.pc);
+    }
     if (getenv("XL_TEXT")) {
         print_text(frames);
     }

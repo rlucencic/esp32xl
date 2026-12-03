@@ -103,14 +103,14 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 
 | Path | What |
 |---|---|
-| `main/main.c` | The Atari as an `emu_machine_t`: memory, ROMs, start, choices, key map, joystick, drives, status, console |
+| `main/main.c` | The Atari as an `emu_machine_t`: memory, ROMs, start, choices, key map, joystick, drives, the Program slot, status, console |
 | `main/rom_store.c` | ROMs from the `xl_roms` slots; one of the same name in the SD card's `xl/roms/` overrides it |
 | `main/settings.c` | NVS `atarixl`: `model`, `tv`, `basic`, `joystick` |
 | `components/atari_xl/` | The 800XL and 130XE, platform independent (`include/xl.h`) |
 | `components/atari_xl/host/` | Host build: `xl_host` (see Testing) |
 | `tools/sioreplay.py` | A game's script replayed through both SIO paths: the drive commands, their timing, the pictures, the sound (see Testing) |
 | `tools/xexcases.py` | Test XEX files (segments, INIT, RUN, malformed ones), DOS 2.5's loader running them (DUP's L, AUTORUN.SYS), a survey of real files by its rules (see Testing) |
-| `docs/xex-launch-2026-12-03.md` | The native XEX launch's scope: DOS 2.5's measured rules, the survey, the decisions (TODO 1) |
+| `docs/xex-launch-2026-12-03.md` | XEX files launched without DOS: DOS 2.5's measured rules, the survey, the decisions, the implementation's checks |
 | `roms/` | `atarixl.rom` (XL/XE OS rev. 2), `ataribas.rom` (BASIC rev. C); see `roms/README.md`, not in git |
 | `partitions.csv` | nvs, phy, factory 8 MB, xl_roms 64K (type 0x40), storage |
 | `docs/images/` | README screenshots |
@@ -186,11 +186,25 @@ Lee). Each file's header comment has the details.
   `boot_stride`, `data_start`). Writes mark the image dirty; `main.c`
   flushes every 2 s. `xl_disk_create()`: zeroed images (90/130/180 KB) for
   DOS to format.
+- `xex.c`: Atari DOS binary files (.XEX .COM .EXE) without DOS
+  (`docs/xex-launch-2026-12-03.md`). `xl_xex_launch()` power-cycles with
+  BASIC off (OPTION held, released at the take-over); the OS's first D1:
+  command stops the CPU at the SIO entry (the patch's stop, with or
+  without the patch), where the loader drops the boot's call, sets S $FF,
+  COLDST 0, BOOT? 1, DOSINI at an RTS in the OS ROM (the sentinel, also
+  RUNAD's and INITAD's), and loads by DOS 2.5's rules, each byte through
+  `xl_cpu_write()` (the CPU's map: ROM ignores, I/O gets it, PORTB's banks
+  mid-file). INIT and RUN are called with the SIO entry less one pushed:
+  their RTS stops the CPU there with S back as before (`xex_sio_stop()`;
+  their own SIO calls arrive deeper and are served). RUN returning, no
+  RUN or ERROR 136: on at DOSVEC. `xl_reset()` forgets a launch (the
+  debugger's reset), the Reset key stops the watching (`XL_XEX_RESET`).
 
 ## Persistent state
 
 - NVS `atarixl`: `model` (0 800XL, 1 130XE), `tv` (0 PAL, 1 NTSC), `basic`,
-  `joystick` (port 1 or 2). NVS `xldisks`: D1: and D2:'s files.
+  `joystick` (port 1 or 2). NVS `xldisks`: D1:, D2: and the Program slot's
+  files (a program there launches at each start, as a disk in D1: boots).
 - SD card: `xl/` (all images; made if missing), `xl/roms/` (overrides of
   the flashed ROMs);
   new blank disks are `BLANKnnnn.atr`. Until 2026-11-17 `atari/` and a
@@ -254,14 +268,17 @@ Lee). Each file's header comment has the details.
 
 - **Host build**: `make -C components/atari_xl/host`, then
   `build/xl_host <os.rom> [frames] [out.ppm]`; options in `host_main.c`:
-  `XL_BASIC`, `XL_MODEL=130xe`, `XL_NTSC`, `XL_DISK1/2`, `XL_NOPATCH` (no SIO
+  `XL_BASIC` (with `XL_OPTION`: the ROM there but off, as on the boards
+  with BASIC off), `XL_MODEL=130xe`, `XL_NTSC`, `XL_DISK1/2`, `XL_XEX` (a
+  program launched without DOS), `XL_NOPATCH` (no SIO
   patch: disks through POKEY; set even when empty, so unset it to get the
   patch back), `XL_SCRIPT` (type, key,
   start/select/option/shift/ctrl/break, joy, shot, text, insert, eject,
   reset, warm, peek, dump, poke (main RAM), regs (ANTIC, GTIA, POKEY, the
-  display list), flush; lines up to 1024 characters), `XL_TEXT`,
-  `XL_WAV`, `XL_TRACE`, `XL_STATUS`, `XL_SIOLOG` (each drive command, either
-  path, with its frame and cycle).
+  display list), xex (a launch now), flush; lines up to 1024 characters),
+  `XL_TEXT`, `XL_WAV`, `XL_TRACE`, `XL_STATUS`, `XL_SIOLOG` (each drive
+  command, either path, with its frame and cycle; the loader's INITs). A
+  jammed CPU is reported at the end.
 - **XEX files, DOS 2.5 as the reference** (`tools/xexcases.py`,
   2026-12-03, `docs/xex-launch-2026-12-03.md`): `make <dos25.xfd> <out>`
   writes the cases and a DOS 2.5 disk with them, `dup` and `autorun` run
@@ -270,7 +287,32 @@ Lee). Each file's header comment has the details.
   (2332 of the user's: 1075 with INIT segments, 478 over DOS's memory, 862
   in BASIC's). DOS 2.5 is the single-density master (`DOS25.XFD`, the Pi's
   `~/sdlemu/xl`); its DUP menu shows at frame ~200, L at 250, the name at
-  330.
+  330. `native` runs the cases through `XL_XEX`, `check` compares them with
+  DUP's: 13 of 13 the same (the routines, their bytes, the partial data,
+  refused / ERROR 136 / a normal end; two cases with an INIT calling SIO
+  itself, by JSR and as a tail call), also through `XL_NOPATCH`. `smoke
+  <xl_host> <os.rom> <folder> <out>` launches every file of a folder (8 at
+  once; run with `XL_BASIC=roms/ataribas.rom` as on the boards: without
+  the ROM, 221 BASIC programs packed as XEX turn BASIC on through PORTB,
+  find RAM there and jam at $BC23, the display list): the 2332 in two
+  minutes, flags for refused, ERROR 136, a jam, the Self Test, blank and
+  still pictures. Of the 56 flagged, 43 fit beside DOS 2.5 (as AUTORUN.SYS:
+  11 load over DOS, 2 are too big for its disk); DOS jams on the same 8,
+  shows the same black screens, DUP's
+  menu where the loader shows the Self Test (no RUN, ERROR 136, RUN
+  returning), and the rest the same but for when their pictures are
+  caught (an effect drawn every third frame; Megaforce's background, a
+  shadow colour no VBI copied before it turned NMIs off: the bytes
+  arrive at once). Juggler and Rotator need a 130XE (they run on one,
+  75 KB loaded into its banks through PORTB), FreeMon and Turbo-BASIC's
+  compiler need DOS (`D1:*.*`). The debugger, on the host's port: a
+  breakpoint in an INIT under the loader stops there (frame 86), stepping
+  its RTS lands on the loader's next call, RUN's breakpoint follows, and
+  the debugger's reset launches nothing; the extension's own launch
+  (reset, 150 frames, segments, PC) replayed over the protocol runs
+  `hello.xex` as before. The boot as before (DOS 2.5, MyDOS, the demo
+  disks with and without the patch, Jumpman's replay: pictures and sound
+  the same as the build before).
 - **Both SIO paths, one game** (`tools/sioreplay.py <xl_host> <os.rom>
   <disk.atr> <script> <out>`, 2026-12-03): the script is the patched run's;
   the POKEY run's commands move later by each disk burst's extra time
@@ -317,7 +359,9 @@ Lee). Each file's header comment has the details.
 
 ## Open items
 
-- No cartridges, `.XEX`/`.CAS`, `.ATX`/`.PRO`; no cassette, printer, 850.
+- No cartridges, `.CAS`, `.ATX`/`.PRO`; no cassette, printer, 850.
+  Programs (`.XEX`) load without DOS: those that open files through D:
+  need a DOS disk (the file on it, DUP's L).
 - ANTIC registers are read as a line begins (mid-line CHBASE/HSCROL
   changes show from the next line); no NTSC artefact colours.
 - Disks have no rotational timing (the drive answers at once).

@@ -5,7 +5,7 @@
  * The board side (tasks, LCD, touch, WiFi, Bluetooth, setup screen, web
  * page, console) is the shared runtime in ../esp32emu; this file plugs the
  * Atari into it: memory, ROMs, settings, keyboard map, joystick, drives
- * D1: and D2:, status.
+ * D1: and D2:, the Program slot (XEX files launched without DOS), status.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -30,6 +30,9 @@ static const char *const basic_names[] = { "Off", "On", "" };
 
 static xl_config_t s_cfg;
 static uint8_t *s_os, *s_basic;
+static bool s_started;
+static bool launch(const char *path);
+static char s_program[DISKS_NAME_LEN + 64];     /* the Program slot's file (its path) */
 
 /* ---- Memory ----
  *
@@ -74,9 +77,21 @@ static bool start(void)
         emu_set_message("The Atari could not be set up: see the log.");
         return false;
     }
+    s_started = true;
     ESP_LOGI(TAG, "%s %s, BASIC %s", model_full[settings.model], tv_names[settings.tv],
              s_cfg.basic ? "on" : "off");
+    if (s_program[0] && !launch(s_program)) {
+        ESP_LOGW(TAG, "can't launch %s", s_program);
+    }
     return true;
+}
+
+/* Power off and on: a program in its slot launches again */
+static void reset(void)
+{
+    if (!s_program[0] || !launch(s_program)) {
+        xl_reset();
+    }
 }
 
 static void screen_mode(emu_screen_t *mode)
@@ -364,10 +379,112 @@ static const emu_choice_t choices[] = {
     { "BASIC", basic_names, basic_get, basic_set, false },
 };
 
-/* ---- Drives D1: and D2: ---- */
+/* ---- Drives D1: and D2:, and the Program slot ----
+ *
+ * A program (.XEX .COM .EXE: an Atari DOS binary file) in its slot
+ * launches at once and at each start or power cycle, as a disk in D1:
+ * boots, until it's ejected: the Atari power-cycled with BASIC off, the
+ * file loaded at the OS's boot without DOS (xl_xex_launch()). It is read
+ * into PSRAM for the load and freed once RUN begins.
+ */
+enum { DRIVE_PROGRAM = XL_DRIVES, DRIVES };
 
-static const char *const extensions[] = { ".atr", ".xfd", NULL };
-static const char *const drive_names[] = { "D1:", "D2:" };
+static uint8_t *s_xex;                  /* the program's file while it loads */
+#define XEX_MAX     (1024 * 1024)
+
+static bool has_ext(const char *name, const char *ext)
+{
+    size_t n = strlen(name), e = strlen(ext);
+    return n > e && strcasecmp(name + n - e, ext) == 0;
+}
+
+static bool is_program(const char *name)
+{
+    return has_ext(name, ".xex") || has_ext(name, ".com") || has_ext(name, ".exe");
+}
+
+static bool accepts(int drive, const char *name)
+{
+    return drive == DRIVE_PROGRAM ? is_program(name) : has_ext(name, ".atr") || has_ext(name, ".xfd");
+}
+
+static bool takes_blank(int drive)
+{
+    return drive < XL_DRIVES;
+}
+
+/* Read the file, power-cycle the Atari and load it at the OS's boot (paused) */
+static bool launch(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        return false;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *buf = size >= 2 && size <= XEX_MAX ? heap_caps_malloc(size, MALLOC_CAP_SPIRAM) : NULL;
+    bool ok = buf && fread(buf, 1, size, f) == (size_t)size;
+    fclose(f);
+    if (!ok || !xl_xex_valid(buf, size)) {
+        ESP_LOGW(TAG, "%s: %s", path, !ok ? "can't read it (1 MB at most)" : "not an Atari binary file (no $FFFF first)");
+        free(buf);
+        return false;
+    }
+    xl_xex_launch(buf, size);           /* (the old file, if any, is forgotten by its power cycle) */
+    free(s_xex);
+    s_xex = buf;
+    ESP_LOGI(TAG, "launching %s (%ld bytes)", path, size);
+    return true;
+}
+
+static void free_program(void *arg)
+{
+    if (s_xex && !xl_xex_loading()) {
+        free(s_xex);
+        s_xex = NULL;
+    }
+}
+
+static bool insert(int drive, const char *path)
+{
+    if (!accepts(drive, path)) {
+        return false;
+    }
+    if (drive == DRIVE_PROGRAM) {
+        if (s_started && !launch(path)) {
+            return false;
+        }
+        snprintf(s_program, sizeof(s_program), "%s", path);
+        return true;
+    }
+    return xl_disk_insert(drive, path);
+}
+
+static void eject(int drive)
+{
+    if (drive == DRIVE_PROGRAM) {
+        s_program[0] = 0;               /* (what runs runs on: a power cycle boots plainly) */
+    } else {
+        xl_disk_eject(drive);
+    }
+}
+
+static const char *path(int drive)
+{
+    if (drive == DRIVE_PROGRAM) {
+        return s_program[0] ? s_program : NULL;
+    }
+    return xl_disk_path(drive);
+}
+
+static bool write_protected(int drive)
+{
+    return drive == DRIVE_PROGRAM || xl_disk_write_protected(drive);
+}
+
+static const char *const extensions[] = { ".atr", ".xfd", ".xex", ".com", ".exe", NULL };
+static const char *const drive_names[] = { "D1:", "D2:", "Program" };
 static const disks_size_t sizes[] = {
     { XL_DISK_SD_BYTES, "90 KB single density" },
     { XL_DISK_ED_BYTES, "130 KB enhanced density (1050)" },
@@ -377,22 +494,24 @@ static const disks_size_t sizes[] = {
 static const disks_config_t disks = {
     .folder = "xl",
     .extensions = extensions,
-    .description = "Disk images (.ATR .XFD)",
-    .title = "Disk drives",
+    .description = "Disks (.ATR .XFD), programs (.XEX)",
+    .title = "Disk drives and program",
     .button = "Disks",
     .nvs_namespace = "xldisks",
-    .drives = XL_DRIVES,
+    .drives = DRIVES,
     .drive_names = drive_names,
     .new_prefix = "BLANK",
     .new_extension = ".atr",
     .sizes = sizes,
     .size_count = sizeof(sizes) / sizeof(sizes[0]),
     .max_upload = 16 * 1024 * 1024,
-    .insert = xl_disk_insert,
-    .eject = xl_disk_eject,
-    .path = xl_disk_path,
-    .write_protected = xl_disk_write_protected,
+    .insert = insert,
+    .eject = eject,
+    .path = path,
+    .write_protected = write_protected,
     .create = xl_disk_create,
+    .accepts = accepts,
+    .takes_blank = takes_blank,
 };
 
 static void flush(void *arg)
@@ -403,6 +522,9 @@ static void flush(void *arg)
 static void every_second(void)
 {
     static int dirty_for;
+    if (s_xex && !xl_xex_loading()) {
+        emu_paused(free_program, NULL);
+    }
     if (xl_disk_dirty()) {
         if (++dirty_for >= 2) {
             emu_paused(flush, NULL);
@@ -681,8 +803,8 @@ static void status(emu_json_t *j, int section)
             }
         }
         emu_json_row(j, "Joystick", text);
-        snprintf(text, sizeof(text), "D1: and D2: on the SIO bus (1050s): ATR, XFD; %s",
-                 c.sio_patch ? "the SIO patch on" : "through POKEY");
+        snprintf(text, sizeof(text), "D1: and D2: on the SIO bus (1050s): ATR, XFD; %s; programs (XEX, COM, EXE) "
+                 "loaded at the OS's boot without DOS, BASIC off", c.sio_patch ? "the SIO patch on" : "through POKEY");
         emu_json_row(j, "Disks", text);
         return;
     }
@@ -696,6 +818,36 @@ static void status(emu_json_t *j, int section)
         emu_json_drive_space(j, drive_names[d], name, xl_disk_write_protected(d), ds.light == d, ds.reads[d],
                              ds.writes[d], name && ds.sector[d] ? text : NULL, free_bytes, size);
     }
+    const char *program = disks_name(DRIVE_PROGRAM);
+    xl_xex_status_t x;
+    xl_xex_status(&x);
+    size_t n = 0;
+    if (program) {
+        switch (x.state) {
+        case XL_XEX_NONE:
+            add(text, sizeof(text), &n, "launches at the next power cycle");
+            break;
+        case XL_XEX_WAITING:
+            add(text, sizeof(text), &n, "waiting for the OS's boot");
+            break;
+        default:
+            add(text, sizeof(text), &n, "%u segments, %u bytes, %u INITs", (unsigned)x.segments, (unsigned)x.bytes,
+                (unsigned)x.inits);
+            if (x.state == XL_XEX_LOADING) {
+                add(text, sizeof(text), &n, " so far: INIT $%04X running", x.init);
+            } else if (x.state == XL_XEX_RUN) {
+                add(text, sizeof(text), &n, "; RUN $%04X", x.run);
+            } else if (x.state == XL_XEX_RESET) {
+                add(text, sizeof(text), &n, "; the Reset key since");
+            } else if (x.error) {
+                add(text, sizeof(text), &n, "; ERROR %d: the file ends inside a segment, no RUN", x.error);
+            } else {
+                add(text, sizeof(text), &n, "; no RUN");
+            }
+            break;
+        }
+    }
+    emu_json_drive(j, drive_names[DRIVE_PROGRAM], program, true, false, 0, 0, program ? text : NULL);
 }
 
 /* ---- Console ---- */
@@ -792,7 +944,7 @@ static const emu_machine_t machine = {
     .reserve_memory = reserve_memory,
     .storage = storage,
     .start = start,
-    .reset = xl_reset,
+    .reset = reset,
     .run_frame = xl_run_frame,
     .screen_mode = screen_mode,
     .screen_signature = xl_screen_signature,

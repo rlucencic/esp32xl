@@ -24,8 +24,10 @@
  *                              xex <file> (launch it now: a power cycle)
  *   XL_TEXT=1                print the screen text at the end
  *   XL_WAV=<file>            write the sound
- *   XL_TRACE=<hex pc>:<n>    print n instructions from when pc is reached
+ *   XL_TRACE=<hex pc>:<n>    print n instructions from when pc is reached (frame/line,
+ *                            the cycle each begins at, before any DMA stall)
  *   XL_STATUS=1              machine state every 50 frames
+ *   XL_IOLOG=<hex address>   each CPU write to that I/O register, with its line and cycle
  *   XL_SIOLOG=1              each drive command, both paths, with its frame and cycle
  *   XL_DEBUG=<port>          serve the debugger (esp32emu's docs/debugger.md) on
  *                            127.0.0.1:<port> and run in real time until killed
@@ -269,7 +271,7 @@ void m6502_host_hook(m6502_t *c)
     if (s_tracing && s_trace_n > 0) {
         char dis[32];
         m6502_disassemble(c, c->pc, dis, sizeof(dis));
-        printf("%6u/%3d %04X  %-14s A=%02X X=%02X Y=%02X S=%02X P=%02X\n", xl.frames, xl.line, c->pc, dis,
+        printf("%6u/%3d c%3d %04X  %-14s A=%02X X=%02X Y=%02X S=%02X P=%02X\n", xl.frames, xl.line, (int)(c->cycles - xl.line_start), c->pc, dis,
                c->a, c->x, c->y, c->s, c->p);
         s_trace_n--;
     }
@@ -307,6 +309,9 @@ int main(int argc, char **argv)
     }
     if (getenv("XL_SIOLOG")) {
         xl_sio_log = true;
+    }
+    if (getenv("XL_IOLOG")) {
+        xl_io_log = (uint16_t)strtoul(getenv("XL_IOLOG"), NULL, 16);
     }
     if (getenv("XL_TRACE")) {
         unsigned pc = 0;

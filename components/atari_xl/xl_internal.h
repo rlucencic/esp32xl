@@ -87,6 +87,7 @@ static inline void xl_event_at(uint64_t t)
     m6502_lower_until(&xl.cpu, t);
 }
 
+extern uint16_t xl_io_log;              /* writes to this I/O register logged (XL_IOLOG; 0: none) */
 void xl_update_irq(void);               /* POKEY's or the PIA's IRQ changed */
 void xl_wsync(void);                    /* a write to WSYNC */
 /* A byte written as the CPU would write it, now: RAM through the memory

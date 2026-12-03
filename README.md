@@ -287,9 +287,10 @@ options and the lessons learned along the way.
   the file on it, loaded from DOS.
 - No cartridges or `.CAS` files, no copy-protected disk images (`.ATX`,
   `.PRO`); no cassette, printer or 850 interface.
-- ANTIC reads its registers as a line begins: a change in the middle of a
-  line (a new character set, scrolling) shows from the next line. NTSC
-  colour artefacts in high resolution aren't shown.
+- ANTIC reads most of its registers as a line begins: a change of
+  scrolling or width in the middle of a line shows from the next line (a
+  new character set takes effect where ANTIC fetches it, as on the real
+  chip). NTSC colour artefacts in high resolution aren't shown.
 - Disks are faster than a real 1050: the drive answers at once, with no
   waiting for the disk to turn.
 

@@ -109,6 +109,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `components/atari_xl/` | The 800XL and 130XE, platform independent (`include/xl.h`) |
 | `components/atari_xl/host/` | Host build: `xl_host` (see Testing) |
 | `tools/sioreplay.py` | A game's script replayed through both SIO paths: the drive commands, their timing, the pictures, the sound (see Testing) |
+| `tools/midline.py` | CHBASE changed in the middle of a scan line, against the manual's rule: a test program, the check of every column (see Testing) |
 | `tools/xexcases.py` | Test XEX files (segments, INIT, RUN, malformed ones), DOS 2.5's loader running them (DUP's L, AUTORUN.SYS), a survey of real files by its rules (see Testing) |
 | `docs/xex-launch-2026-12-03.md` | XEX files launched without DOS: DOS 2.5's measured rules, the survey, the decisions, the implementation's checks |
 | `roms/` | `atarixl.rom` (XL/XE OS rev. 2), `ataribas.rom` (BASIC rev. C); see `roms/README.md`, not in git |
@@ -146,7 +147,10 @@ Lee). Each file's header comment has the details.
   64 patterns with next-busy and next-free tables. The line's data is
   fetched as it begins (`fetch_playfield()`, also an FNV key of everything
   that decides its picture); the per-pixel playfield is built only when
-  GTIA draws (`antic_build_pf()`). Character rows (`char_row()`): mode 3's
+  GTIA draws (`antic_build_pf()`). A CHBASE write in a character mode line
+  fetches again the columns whose data comes two cycles after it or later
+  (`chbase_changed()`, the manual's 4.4) and builds the line again: the new
+  set from that column on. Character rows (`char_row()`): mode 3's
   descenders, rows 8-9, CHACTL inverse/blank/reflection. Display list: LMS,
   jumps, JVB, vertical scroll row counters, DLI on a mode line's last line.
 - `gtia.c`: a line is drawn up to the beam before each register write, the
@@ -276,7 +280,9 @@ Lee). Each file's header comment has the details.
   start/select/option/shift/ctrl/break, joy, shot, text, insert, eject,
   reset, warm, peek, dump, poke (main RAM), regs (ANTIC, GTIA, POKEY, the
   display list), xex (a launch now), flush; lines up to 1024 characters),
-  `XL_TEXT`, `XL_WAV`, `XL_TRACE`, `XL_STATUS`, `XL_SIOLOG` (each drive
+  `XL_TEXT`, `XL_WAV`, `XL_TRACE` (with each instruction's cycle in its
+  line), `XL_STATUS`, `XL_IOLOG=<hex address>` (each CPU write to that I/O
+  register: its frame, line and cycle), `XL_SIOLOG` (each drive
   command, either path, with its frame and cycle; the loader's INITs). A
   jammed CPU is reported at the end.
 - **XEX files, DOS 2.5 as the reference** (`tools/xexcases.py`,
@@ -336,6 +342,27 @@ Lee). Each file's header comment has the details.
   the command frame at $23A: the patch never sets them), the stack and a
   few of the game's counters; POKEY's AUDF3 keeps $28 from the baud rate
   (AUDC3 0: silent).
+- **CHBASE in the middle of a line** (`tools/midline.py check <xl_host>
+  <os.rom> <out> [ntsc]`, 2026-12-03): a mode 2 screen solid in set A,
+  blank in B; 30 lines switch to B after WSYNC and a delay loop (writes at
+  cycles 3-112), back to A at the next WSYNC. Every column of the 192 lines
+  is predicted from `XL_IOLOG`'s writes by the manual's rule (4.4: a change
+  "will not take effect until two cycles past when the register is
+  changed"; 4.11: data three cycles after the names, from cycle 21 at
+  normal width, every 2; shown at colour clock $30 + 4k) and read from the
+  picture. Before: 169 of 192 lines (B never showed on a line it was
+  written in); now 192 of 192, PAL and NTSC. The write cycles follow the
+  manual's WSYNC (4.9: the next instruction's first cycle runs, then 105:
+  "as if the instruction started on cycle 104"; the trace's cycles show
+  it). The controls unchanged: DOS 2.5, MyDOS and the demo disks (with and
+  without the patch), their binaries launched (BALLDEMO, the robot's
+  ATARIDMO, EARTHCO, SWANDEMO: 20 pictures each), Jumpman's replay
+  (pictures and sound). Of the 2332 XEX files 15 show other pixels (7-864,
+  a line or two each: DLIs that write CHBASE early in a line without
+  WSYNC); Henry's House's stray pixels over its score line are gone, and
+  Agent USA's Czech version's marks over a text row's first line (its
+  DLI's write at line 184, cycle 8: the line is the ROM set's; the marks,
+  over "se", "z" and "do" too, were its tile set's top rows).
 - **Regression pictures**: BASIC READY, the Self Test, DOS 2.5 (with and
   without the patch), MyDOS, and demos, compared pixel for pixel after
   changes for speed.
@@ -362,8 +389,9 @@ Lee). Each file's header comment has the details.
 - No cartridges, `.CAS`, `.ATX`/`.PRO`; no cassette, printer, 850.
   Programs (`.XEX`) load without DOS: those that open files through D:
   need a DOS disk (the file on it, DUP's L).
-- ANTIC registers are read as a line begins (mid-line CHBASE/HSCROL
-  changes show from the next line); no NTSC artefact colours.
+- ANTIC's other registers are read as a line begins (mid-line HSCROL,
+  CHACTL, DMACTL changes show from the next line; CHBASE takes effect
+  mid-line, `antic.c`); no NTSC artefact colours.
 - Disks have no rotational timing (the drive answers at once).
 - Public on GitHub (`github.com/rlucencic/esp32xl`, pushed to `main`).
   Licence: MIT (`LICENSE`).

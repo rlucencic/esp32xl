@@ -175,8 +175,14 @@ static uint8_t XL_HOT bus_read(void *ctx, uint16_t a)
     }
 }
 
+uint16_t xl_io_log;                     /* an I/O register whose writes are logged (0: none) */
+
 static void XL_HOT bus_write(void *ctx, uint16_t a, uint8_t v)
 {
+    if (__builtin_expect(a == xl_io_log, 0)) {
+        XL_LOG("write $%04X = $%02X (frame %u, line %d, cycle %d)", a, v, (unsigned)xl.frames, xl.line,
+               xl_line_cycle());
+    }
     switch (a >> 8) {
     case 0xD0: gtia_write(a, v); break;
     case 0xD2: pokey_write(a, v); break;

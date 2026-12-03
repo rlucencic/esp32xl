@@ -314,9 +314,27 @@ static inline uint32_t fnv(uint32_t h, uint8_t b)
     return (h ^ b) * 16777619u;
 }
 
-/* Fetch the playfield's data and make the line's key from what decides its
- * pixels
+/* The line's key: what decides its pixels (the data; modes 4-7 take
+ * colours from the names too)
  */
+static void line_key(void)
+{
+    int mode = s_line.mode;
+    uint32_t h = 2166136261u;
+    h = fnv(h, mode);
+    h = fnv(h, s_line.fw << 4 | s_line.width);
+    h = fnv(h, s_line.hs);
+    uint8_t colour_bits = mode <= 3 || mode > 7 ? 0 : mode <= 5 ? 0x80 : 0xC0;
+    for (int k = 0; k < s_line.n; k++) {
+        h = fnv(h, s_line.data[k]);
+        if (mode <= 7) {
+            h = fnv(h, antic.buf[k] & colour_bits);
+        }
+    }
+    antic.key = h ? h : 1;
+}
+
+/* Fetch the playfield's data and make the line's key */
 static void fetch_playfield(int mode, int fw, int width, int hs)
 {
     int n;
@@ -342,29 +360,45 @@ static void fetch_playfield(int mode, int fw, int width, int hs)
     s_line.width = width;
     s_line.hs = hs;
     s_line.n = n;
-    uint32_t h = 2166136261u;
-    h = fnv(h, mode);
-    h = fnv(h, fw << 4 | width);
-    h = fnv(h, hs);
     if (mode <= 7) {
         char_row_t cr;
         char_row(mode, &cr);
-        /* modes 4-7 take colours from the names too */
-        uint8_t colour_bits = mode <= 3 ? 0 : mode <= 5 ? 0x80 : 0xC0;
         for (int k = 0; k < n; k++) {
-            uint8_t name = antic.buf[k];
-            uint8_t d = char_data(&cr, name);
-            s_line.data[k] = d;
-            h = fnv(fnv(h, d), name & colour_bits);
+            s_line.data[k] = char_data(&cr, antic.buf[k]);
         }
     } else {
-        for (int k = 0; k < n; k++) {
-            uint8_t d = antic.buf[k];
-            s_line.data[k] = d;
-            h = fnv(h, d);
-        }
+        memcpy(s_line.data, antic.buf, n);
     }
-    antic.key = h ? h : 1;
+    line_key();
+}
+
+/* A CHBASE write in a character mode line: the character data fetched two
+ * cycles after it or later comes from the new set (the manual, 4.4). Data
+ * for column k is fetched three cycles after its name, from cycle 26, 18
+ * or 10 (narrow, normal, wide; HSCROL / 2 later), every 2 cycles (modes
+ * 2-5) or 4 (6-7); those columns are fetched again, and GTIA, which hasn't
+ * drawn them yet (they show at colour clock 2c + 6 or later for a fetch at
+ * cycle c, ahead of the beam), builds the line again.
+ */
+static void chbase_changed(void)
+{
+    if (!antic.display || antic.key == ANTIC_KEY_BLANK || s_line.mode > 7) {
+        return;
+    }
+    int w = xl_line_cycle();
+    int interval = s_line.mode <= 5 ? 2 : 4;
+    int first = (int[]){ 0, 26, 18, 10 }[s_line.fw] + (s_line.hs >> 1) + 3;
+    int k = w + 2 <= first ? 0 : (w + 2 - first + interval - 1) / interval;
+    if (k >= s_line.n) {
+        return;
+    }
+    char_row_t cr;
+    char_row(s_line.mode, &cr);
+    for (; k < s_line.n; k++) {
+        s_line.data[k] = char_data(&cr, antic.buf[k]);
+    }
+    line_key();
+    antic.pf_built = false;
 }
 
 void antic_build_pf(void)
@@ -622,7 +656,10 @@ void antic_write(uint8_t reg, uint8_t v)
     case 0x04: antic.hscrol = v & 15; break;
     case 0x05: antic.vscrol = v & 15; break;
     case 0x07: antic.pmbase = v; break;
-    case 0x09: antic.chbase = v; break;
+    case 0x09:
+        antic.chbase = v;
+        chbase_changed();
+        break;
     case 0x0A: xl_wsync(); break;
     case 0x0E: antic.nmien = v & 0xC0; break;
     case 0x0F: antic.nmist &= 0x1F; break;  /* NMIRES */

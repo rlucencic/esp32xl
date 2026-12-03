@@ -101,6 +101,10 @@ void xl_set_sio_patch(bool on);
 int xl_screen_hz(void);         /* 50 or 60 */
 void xl_render_line_rgb565(int y, uint16_t *dst);
 uint32_t xl_screen_signature(void);
+/* A key for row y of the picture, changing whenever its pixels may have
+ * (set after the emulation draws them): the presenter's line keys
+ */
+uint32_t xl_line_key(int y);
 /* The palette in use, RGB565 (256 entries) */
 const uint16_t *xl_palette(void);
 

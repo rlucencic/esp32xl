@@ -949,6 +949,7 @@ static const emu_machine_t machine = {
     .screen_mode = screen_mode,
     .screen_signature = xl_screen_signature,
     .render_line = xl_render_line_rgb565,
+    .line_key = xl_line_key,                /* (each frame's changed rows: smooth scrolling) */
     .audio_hz = XL_AUDIO_HZ,
     .audio_enable = xl_audio_enable,
     .audio_render = xl_audio_render,

@@ -260,6 +260,83 @@ static void draw_gtia_mode(int a, int b)
     }
 }
 
+/* ---- The picture's rows and the presenter's line keys (xl_line_key()) ----
+ *
+ * A line is drawn into s_line (internal RAM) and goes into the picture's
+ * row only if its pixels differ from the row's; the row's key (a count)
+ * then changes. As the line is drawn, its inputs are summed up from its
+ * runs (colour clocks drawn with the same state): each run's first colour
+ * clock and state (ANTIC's key of the playfield, the colours, PRIOR, the
+ * players and missiles that have pixels). A run goes on through a draw
+ * that changed nothing (a collision read, HITCLR). With the inputs the row
+ * was last drawn with, its pixels are the same: no compare. Inputs change
+ * where nothing shows too (a black screen's playfield), so the compare;
+ * a hash of the pixels instead missed a change (Button Demo, 2026-12-03).
+ * A line not drawn again (the same as the frame before) keeps its row.
+ * A reset (the picture cleared, perhaps another palette) changes every
+ * key and makes every row compared.
+ */
+static uint8_t s_line[XL_SCREEN_WIDTH] __attribute__((aligned(4)));
+static uint32_t s_row_key[XL_SCREEN_HEIGHT];
+static uint32_t s_row_inputs[XL_SCREEN_HEIGHT];    /* 0: compare */
+
+/* The line into row y of the picture if it differs: whether it did */
+static bool put_row(int y)
+{
+    typedef uint32_t __attribute__((may_alias)) word_t;
+    word_t *dst = (word_t *)(xl.cfg.frame + y * XL_SCREEN_WIDTH);
+    const word_t *src = (const word_t *)s_line;
+    int i = 0;
+    while (i < XL_SCREEN_WIDTH / 4 && dst[i] == src[i]) {
+        i++;
+    }
+    if (i == XL_SCREEN_WIDTH / 4) {
+        return false;
+    }
+    for (; i < XL_SCREEN_WIDTH / 4; i++) {
+        dst[i] = src[i];
+    }
+    return true;
+}
+
+static inline uint32_t fnv(uint32_t h, uint32_t v)
+{
+    return (h ^ v) * 16777619u;
+}
+
+/* What the drawing of a run depends on (never 0): a player or missile only
+ * with pixels (its colour too, or in GTIA mode 10, whose playfield has the
+ * players' colours), each with its number (players move every frame
+ * where they don't show)
+ */
+static uint32_t draw_state(void)
+{
+    uint32_t h = fnv(fnv(2166136261u, antic.key & 0xFFFF), antic.key >> 16);
+    for (int i = 4; i < 9; i++) {
+        h = fnv(h, gtia.col[i]);
+    }
+    h = fnv(h, gtia.prior);
+    bool mode10 = (gtia.prior & 0xC0) == 0x80;
+    for (int i = 0; i < 4; i++) {
+        uint8_t m = (gtia.grafm >> (i * 2)) & 3;
+        if (gtia.grafp[i]) {
+            h = fnv(fnv(fnv(fnv(h, 0x100 | i), gtia.grafp[i]), gtia.hposp[i]), gtia.sizep[i]);
+        }
+        if (m) {
+            h = fnv(fnv(fnv(fnv(h, 0x200 | i), m), gtia.hposm[i]), (gtia.sizem >> (i * 2)) & 3);
+        }
+        if (gtia.grafp[i] || m || mode10) {
+            h = fnv(fnv(h, 0x300 | i), gtia.col[i]);
+        }
+    }
+    return h | 1;
+}
+
+uint32_t xl_line_key(int y)
+{
+    return y >= 0 && y < XL_SCREEN_HEIGHT ? s_row_key[y] : 0;
+}
+
 /* Colour clocks [drawn, to) of the current line: into the picture (the
  * visible ones; the edges are black from xl_init())
  */
@@ -276,6 +353,11 @@ static void draw_to(int to)
         return;
     }
     gtia.drawn = to;
+    uint32_t s = draw_state();
+    if (s != gtia.run) {
+        gtia.run = s;                       /* a run begins at a: the presenter's key */
+        gtia.shown = fnv(fnv(fnv(gtia.shown, a), s & 0xFFFF), s >> 16);
+    }
     if (!antic.pf_built) {
         antic_build_pf();
     }
@@ -354,10 +436,9 @@ static void draw_to(int to)
 void gtia_begin_line(void)
 {
     gtia.drawn = CC_VIS_FIRST;
-    if (antic.display) {
-        /* (the edges, horizontal blank, stay black from xl_init()) */
-        gtia.row = xl.cfg.frame + (xl.line - 8) * XL_SCREEN_WIDTH;
-    }
+    gtia.run = 0;
+    gtia.shown = 2166136261u;
+    gtia.row = s_line;                      /* (its edges, horizontal blank, stay black) */
 }
 
 /* Lines drawn whole, without players or missiles: the key of their inputs
@@ -389,7 +470,14 @@ void gtia_end_line(void)
     }
     draw_to(CC_VIS_END);
     s_line_key[row] = key;
-    gtia.changed = true;
+    uint32_t inputs = gtia.shown | 1;
+    if (inputs != s_row_inputs[row]) {
+        s_row_inputs[row] = inputs;
+        if (put_row(row)) {
+            s_row_key[row]++;               /* (after the pixels it describes) */
+            gtia.changed = true;
+        }
+    }
 }
 
 /* The picture changed: the presenter looks again (and compares rows) */
@@ -404,6 +492,11 @@ void gtia_frame_end(void)
 void gtia_forget_lines(void)
 {
     memset(s_line_key, 0, sizeof(s_line_key));
+    memset(s_row_inputs, 0, sizeof(s_row_inputs));     /* every row compared */
+    for (int y = 0; y < XL_SCREEN_HEIGHT; y++) {
+        s_row_key[y]++;                     /* and shown again (the palette) */
+    }
+    gtia.changed = true;
 }
 
 void gtia_pm_dma(uint8_t missiles, const uint8_t players[4], bool do_missiles, bool do_players)

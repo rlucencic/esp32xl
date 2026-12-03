@@ -164,8 +164,14 @@ Lee). Each file's header comment has the details.
   shown one colour clock late: `g = ((cc - late) & ~1)`), 11 (16 hues;
   pixel 0 is forced to luminance 0: the black first bar is right). Fast
   paths: pair tables, GTIA modes, blank lines; a line whose key and objects
-  are as last frame isn't drawn again (`s_line_key`), and the screen
-  signature changes only when a line was drawn. Palette: NTSC hue angle
+  are as last frame isn't drawn again (`s_line_key`). A line is drawn into
+  `s_line` (internal RAM) and copied into the picture's row only if its
+  pixels differ (`put_row()`), compared only when its inputs changed: its
+  runs (colour clocks drawn with the same state), each run's first colour
+  clock and state (ANTIC's key, the colours, PRIOR, the players and
+  missiles with pixels; `draw_state()`). A changed row bumps its key
+  (`xl_line_key()`, the presenter's line keys: it looks after every frame
+  and draws only those rows) and the screen signature. Palette: NTSC hue angle
   180 − 24·hue degrees, PAL from the manual's angle table, saturation 0.21.
   Vblank lines are black; the picture is colour clocks 32-224 (384 pixels)
   of lines 8-247.
@@ -260,6 +266,22 @@ Lee). Each file's header comment has the details.
   its random events part.
 - **mDNS names drift** between the two boards (`atari-xl`, `-2`, `-3`, ...)
   and the Mac's cache keeps old ones: check `board.name` in the status.
+  After a restart the second name takes a while to answer: inserts sent
+  ~20 s after the Tab5's reset got no reply at all.
+- **Scrolling looked jerky without line keys** (2026-12-03): the presenter
+  then takes a picture every 40 ms plus its own work, ~22 a second out of
+  step with the 50 frames, so a scroll of a pixel a frame showed steps of
+  1-3 pixels. With `xl_line_key()` it looks after each frame. Keys made
+  from a line's inputs alone changed for rows whose pixels didn't (all
+  colours 0 over a changing playfield: Ocean Detox keyed 200 rows a frame
+  for 0.3 changed), and a 32-bit hash of the pixels missed a change (Button
+  Demo, frame 402: three pixels, the same hash): the rows are compared.
+  `XL_KEYCHECK` finds both kinds.
+- **The MaTouch's panel shows at most ~19.5 pictures a second**: its RGB
+  timing (16 MHz, 1240 x 661 clocks a frame) scans the framebuffer that
+  often, so 50 Hz motion moves in steps of 2-3 frames there however often
+  the presenter draws; the Tab5's DSI panel runs at 48 or 58 Hz (the BSP's
+  two panels).
 
 ## Testing
 
@@ -283,7 +305,9 @@ Lee). Each file's header comment has the details.
   `XL_TEXT`, `XL_WAV`, `XL_TRACE` (with each instruction's cycle in its
   line), `XL_STATUS`, `XL_IOLOG=<hex address>` (each CPU write to that I/O
   register: its frame, line and cycle), `XL_SIOLOG` (each drive
-  command, either path, with its frame and cycle; the loader's INITs). A
+  command, either path, with its frame and cycle; the loader's INITs),
+  `XL_KEYCHECK` (after each frame every row's pixels against its line key:
+  rows changed without a new key, the totals). A
   jammed CPU is reported at the end.
 - **XEX files, DOS 2.5 as the reference** (`tools/xexcases.py`,
   2026-12-03, `docs/xex-launch-2026-12-03.md`): `make <dos25.xfd> <out>`
@@ -363,6 +387,17 @@ Lee). Each file's header comment has the details.
   Agent USA's Czech version's marks over a text row's first line (its
   DLI's write at line 184, cycle 8: the line is the ROM set's; the marks,
   over "se", "z" and "do" too, were its tile set's top rows).
+- **Line keys, smooth scrolling** (2026-12-03): `XL_KEYCHECK` over the
+  2332 XEX files (1800 frames each, `XL_BASIC`, 14 at once, 4 minutes with
+  the committed build's pictures): no row missed, keys changed 86,320,022
+  times for 86,320,012 changed rows (the rest resets), and every picture
+  at 1800 the same as the build before. On the boards (a measurement build
+  counting the presenter's pictures, Monochrome Demo's scroller from the
+  Program slot): the Tab5 22.2 pictures a second without keys, 50 with
+  them (core 0 17-18% → 14%, core 1 38% both), the MaTouch 20.6 → 50 (core
+  0 26% → 24%, core 1 69% → 68%). Then the final build on both: the
+  midline picture the host's (PAL), Henry's House and Monochrome Demo the
+  host's but for their animation's phase.
 - **Regression pictures**: BASIC READY, the Self Test, DOS 2.5 (with and
   without the patch), MyDOS, and demos, compared pixel for pixel after
   changes for speed.
@@ -377,8 +412,13 @@ Lee). Each file's header comment has the details.
 - On the board: both boards at 100%, BASIC typed through the console,
   GRAPHICS 11, the Self Test and its memory test, a demo disk booting from
   D1:, the setup screen, the web page and its API (status, disks, drives).
+  The Program slot (2026-12-03, both boards): `midline.xex` from the web
+  API gives the host's picture pixel for pixel in PAL and NTSC (130XE and
+  800XL), Monochrome Demo loads as on the host (34 segments, 12 INITs, RUN
+  $2E5E), its pictures and Henry's House's the host's but for their
+  animation's phase.
 - Not verified yet: sound by ear, a BLE keyboard on the Atari, joysticks,
-  the Tab5 Keyboard, games on the board (Jumpman on the host only).
+  the Tab5 Keyboard, games played on the board (Jumpman on the host only).
 - **Free disk space** (web page, `space.c`): Atari DOS 2.0/2.5 and MyDOS
   VTOCs, SpartaDOS, through `disk_sector()`, counted at insert, eject and
   after a flush. Host: DOS 2.5's FREE SECTORS (628, 968 enhanced); Tab5

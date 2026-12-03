@@ -29,6 +29,8 @@
  *   XL_STATUS=1              machine state every 50 frames
  *   XL_IOLOG=<hex address>   each CPU write to that I/O register, with its line and cycle
  *   XL_SIOLOG=1              each drive command, both paths, with its frame and cycle
+ *   XL_KEYCHECK=1            each frame, every row's pixels against its line key: rows
+ *                            changed without a new key (misses), and the totals
  *   XL_DEBUG=<port>          serve the debugger (esp32emu's docs/debugger.md) on
  *                            127.0.0.1:<port> and run in real time until killed
  */
@@ -41,6 +43,37 @@
 #include "emudbg.h"
 
 static uint8_t *s_ram;                  /* the machine's RAM (the script's poke) */
+
+/* XL_KEYCHECK: after each frame, every row's pixels against its key (the
+ * presenter's line keys): a row whose pixels changed while its key didn't
+ * is a miss (the board would show it only at the presenter's audit)
+ */
+static struct {
+    uint32_t hash[XL_SCREEN_HEIGHT], key[XL_SCREEN_HEIGHT];
+    unsigned long frames, changed, keyed, missed;
+} s_kc;
+
+static void key_check(const uint8_t *frame)
+{
+    for (int y = 0; y < XL_SCREEN_HEIGHT; y++) {
+        uint32_t h = 2166136261u;
+        for (int x = 0; x < XL_SCREEN_WIDTH; x++) {
+            h = (h ^ frame[y * XL_SCREEN_WIDTH + x]) * 16777619u;
+        }
+        uint32_t k = xl_line_key(y);
+        if (s_kc.frames) {
+            bool pixels = h != s_kc.hash[y], key = k != s_kc.key[y];
+            s_kc.changed += pixels;
+            s_kc.keyed += key;
+            if (pixels && !key && ++s_kc.missed <= 20) {
+                printf("keycheck: frame %u row %d changed, its key didn't\n", xl.frames, y);
+            }
+        }
+        s_kc.hash[y] = h;
+        s_kc.key[y] = k;
+    }
+    s_kc.frames++;
+}
 
 /* A program launched (kept for good: the host's runs are short) */
 static void launch(const char *path)
@@ -342,6 +375,9 @@ int main(int argc, char **argv)
     for (int f = 0; f < frames; f++) {
         run_script(f);
         xl_run_frame();
+        if (getenv("XL_KEYCHECK")) {
+            key_check(cfg.frame);
+        }
         if (wav) {
             int16_t buf[2 * 1024];
             int n;
@@ -358,6 +394,10 @@ int main(int argc, char **argv)
         }
     }
     run_script(frames);
+    if (getenv("XL_KEYCHECK")) {
+        printf("keycheck: %lu frames, rows changed %lu, keys changed %lu, missed %lu\n", s_kc.frames, s_kc.changed,
+               s_kc.keyed, s_kc.missed);
+    }
     if (xl.cpu.jammed) {
         printf("host: the CPU jammed at $%04X\n", xl.cpu.pc);
     }

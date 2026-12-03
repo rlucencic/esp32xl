@@ -151,11 +151,13 @@ typedef struct {
     uint16_t sel[256];                  /* priority: colours selected for (players | PF mask << 4) */
     int drawn;                          /* colour clocks of this line drawn (CC_FIRST ...) */
     bool objects;                       /* players or missiles may show on this line */
-    uint8_t *row;                       /* the picture's row being drawn */
+    uint8_t *row;                       /* the line being drawn (gtia.c: into the picture after) */
     uint8_t trig[4];                    /* trigger inputs: 1 up, 0 pressed */
     uint8_t trig_latch[4];
     volatile uint8_t consol_in;         /* console keys held: bit 0 Start, 1 Select, 2 Option */
     bool changed;                       /* a line was drawn this frame */
+    uint32_t run;                       /* the state of the line's last drawn run (0: none yet) */
+    uint32_t shown;                     /* the line's runs so far: where each began, its state */
     uint32_t signature;
 } gtia_t;
 

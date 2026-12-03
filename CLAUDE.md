@@ -109,6 +109,8 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `components/atari_xl/` | The 800XL and 130XE, platform independent (`include/xl.h`) |
 | `components/atari_xl/host/` | Host build: `xl_host` (see Testing) |
 | `tools/sioreplay.py` | A game's script replayed through both SIO paths: the drive commands, their timing, the pictures, the sound (see Testing) |
+| `tools/xexcases.py` | Test XEX files (segments, INIT, RUN, malformed ones), DOS 2.5's loader running them (DUP's L, AUTORUN.SYS), a survey of real files by its rules (see Testing) |
+| `docs/xex-launch-2026-12-03.md` | The native XEX launch's scope: DOS 2.5's measured rules, the survey, the decisions (TODO 1) |
 | `roms/` | `atarixl.rom` (XL/XE OS rev. 2), `ataribas.rom` (BASIC rev. C); see `roms/README.md`, not in git |
 | `partitions.csv` | nvs, phy, factory 8 MB, xl_roms 64K (type 0x40), storage |
 | `docs/images/` | README screenshots |
@@ -260,6 +262,15 @@ Lee). Each file's header comment has the details.
   display list), flush; lines up to 1024 characters), `XL_TEXT`,
   `XL_WAV`, `XL_TRACE`, `XL_STATUS`, `XL_SIOLOG` (each drive command, either
   path, with its frame and cycle).
+- **XEX files, DOS 2.5 as the reference** (`tools/xexcases.py`,
+  2026-12-03, `docs/xex-launch-2026-12-03.md`): `make <dos25.xfd> <out>`
+  writes the cases and a DOS 2.5 disk with them, `dup` and `autorun` run
+  each through DUP's L and as AUTORUN.SYS (their INIT and RUN routines log
+  to page 6), `survey <folder>` counts what real files do by those rules
+  (2332 of the user's: 1075 with INIT segments, 478 over DOS's memory, 862
+  in BASIC's). DOS 2.5 is the single-density master (`DOS25.XFD`, the Pi's
+  `~/sdlemu/xl`); its DUP menu shows at frame ~200, L at 250, the name at
+  330.
 - **Both SIO paths, one game** (`tools/sioreplay.py <xl_host> <os.rom>
   <disk.atr> <script> <out>`, 2026-12-03): the script is the patched run's;
   the POKEY run's commands move later by each disk burst's extra time

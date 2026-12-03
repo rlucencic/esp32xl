@@ -205,7 +205,8 @@ static void command(void)
     uint8_t cmd = sio.cmd & 0x7F;
     uint32_t ack = us(1000), complete = us(500);
     if (xl_sio_log) {
-        XL_LOG("sio D%d: command $%02X aux %u", drive + 1, sio.cmd, sio.aux);
+        XL_LOG("sio D%d: command $%02X aux %u (frame %u, cycle %llu)", drive + 1, sio.cmd, sio.aux,
+               (unsigned)xl.frames, (unsigned long long)xl_now());
     }
     busy(drive);
     switch (cmd) {
@@ -390,7 +391,8 @@ bool sio_patch(m6502_t *cpu)
     uint16_t aux = xl_peek(0x30A) | xl_peek(0x30B) << 8;
     uint8_t result = 0x01;
     if (xl_sio_log) {
-        XL_LOG("sio patch: device $%02X command $%02X aux %u bytes %u buffer $%04X", dev, cmd, aux, bytes, buf);
+        XL_LOG("sio patch: device $%02X command $%02X aux %u bytes %u buffer $%04X (frame %u, cycle %llu)", dev, cmd,
+               aux, bytes, buf, (unsigned)xl.frames, (unsigned long long)xl_now());
     }
     if (!d) {
         result = 0x8A;                      /* timeout: no drive */

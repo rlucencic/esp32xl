@@ -274,7 +274,8 @@ options and the lessons learned along the way.
   not been tried on it by hand yet.
 - Tested so far with BASIC, the Self Test, Atari DOS 2.5 (formatting and
   copying too), MyDOS 4.50 in double density, the 130XE's banks and a few
-  graphics demos; **games haven't been tried yet**.
+  graphics demos; of games only Jumpman, on the desktop build, through both
+  disk paths (`tools/sioreplay.py`).
 - No cartridges, `.XEX` or `.CAS` files, no copy-protected disk images
   (`.ATX`, `.PRO`); no cassette, printer or 850 interface.
 - ANTIC reads its registers as a line begins: a change in the middle of a

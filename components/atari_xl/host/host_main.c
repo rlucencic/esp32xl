@@ -14,11 +14,14 @@
  *                              start|select|option|shift|ctrl|break 0|1,
  *                              joy <port> <bits>, shot <file.ppm>, text,
  *                              insert <drive 1-2> <path>, eject <drive>,
- *                              reset, warm, peek <hex>, dump <hex> <n>, flush
+ *                              reset, warm, peek <hex>, dump <hex> <n>, flush,
+ *                              poke <hex> <hex> (main RAM's byte: no I/O, no ROM),
+ *                              regs (ANTIC, GTIA, POKEY, the display list)
  *   XL_TEXT=1                print the screen text at the end
  *   XL_WAV=<file>            write the sound
  *   XL_TRACE=<hex pc>:<n>    print n instructions from when pc is reached
  *   XL_STATUS=1              machine state every 50 frames
+ *   XL_SIOLOG=1              each drive command, both paths, with its frame and cycle
  *   XL_DEBUG=<port>          serve the debugger (esp32emu's docs/debugger.md) on
  *                            127.0.0.1:<port> and run in real time until killed
  */
@@ -29,6 +32,8 @@
 #include <string.h>
 #include "../xl_internal.h"
 #include "emudbg.h"
+
+static uint8_t *s_ram;                  /* the machine's RAM (the script's poke) */
 
 static uint8_t *load_file(const char *path, size_t want)
 {
@@ -185,6 +190,10 @@ static void run_script(uint32_t frame)
             for (int i = 0; i < 9; i++) printf(" %02X", gtia.col[i]);
             printf(" HPOSP %02X %02X %02X %02X GRAFP %02X %02X %02X %02X GRAFM %02X\n", gtia.hposp[0], gtia.hposp[1],
                    gtia.hposp[2], gtia.hposp[3], gtia.grafp[0], gtia.grafp[1], gtia.grafp[2], gtia.grafp[3], gtia.grafm);
+            xl_chips_t c;
+            xl_get_chips(&c);
+            printf("host: AUDF %02X %02X %02X %02X AUDC %02X %02X %02X %02X AUDCTL %02X SKCTL %02X IRQEN %02X\n", c.audf[0],
+                   c.audf[1], c.audf[2], c.audf[3], c.audc[0], c.audc[1], c.audc[2], c.audc[3], c.audctl, c.skctl, c.irqen);
             uint16_t dl = xl_peek(0x230) | xl_peek(0x231) << 8;
             printf("host: display list at $%04X (SDLSTL):", dl);
             for (int i = 0; i < 48; i++) printf(" %02X", xl_peek(dl + i));
@@ -194,6 +203,10 @@ static void run_script(uint32_t frame)
         } else if (!strcmp(l->cmd, "peek")) {
             unsigned a = strtoul(l->arg, NULL, 16);
             printf("host: frame %u $%04X = $%02X\n", frame, a, xl_peek(a));
+        } else if (!strcmp(l->cmd, "poke")) {
+            unsigned a = 0, v = 0;
+            sscanf(l->arg, "%x %x", &a, &v);
+            s_ram[a & 0xFFFF] = (uint8_t)v;
         } else if (!strcmp(l->cmd, "dump")) {
             unsigned a = 0, n = 16;
             sscanf(l->arg, "%x %u", &a, &n);
@@ -248,7 +261,7 @@ int main(int argc, char **argv)
         cfg.basic = true;
     }
     cfg.sio_patch = !getenv("XL_NOPATCH");
-    cfg.ram = calloc(1, 128 * 1024);
+    cfg.ram = s_ram = calloc(1, 128 * 1024);
     cfg.frame = calloc(XL_SCREEN_WIDTH, XL_SCREEN_HEIGHT);
 
     FILE *wav = NULL;

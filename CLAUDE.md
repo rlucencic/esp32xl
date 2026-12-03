@@ -108,6 +108,7 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 | `main/settings.c` | NVS `atarixl`: `model`, `tv`, `basic`, `joystick` |
 | `components/atari_xl/` | The 800XL and 130XE, platform independent (`include/xl.h`) |
 | `components/atari_xl/host/` | Host build: `xl_host` (see Testing) |
+| `tools/sioreplay.py` | A game's script replayed through both SIO paths: the drive commands, their timing, the pictures, the sound (see Testing) |
 | `roms/` | `atarixl.rom` (XL/XE OS rev. 2), `ataribas.rom` (BASIC rev. C); see `roms/README.md`, not in git |
 | `partitions.csv` | nvs, phy, factory 8 MB, xl_roms 64K (type 0x40), storage |
 | `docs/images/` | README screenshots |
@@ -229,6 +230,14 @@ Lee). Each file's header comment has the details.
   attract mode (ATRACT, $4D, counts every 256 frames; at 128 colours are
   XORed with RTCLOK+1 and darkened), not a bug: any key resets it, the
   console keys and the joystick don't.
+- **A game replayed later is a different game**: RANDOM counts cycles from
+  power-on, so the POKEY path's slower loads give other random numbers.
+  In Jumpman a bullet hit only in that run, and the picture jumped 2
+  lines for two frames as he fell (2820, 2838, 2856, 2902): the game's own
+  jolt (its display list's first byte $70 to $50, 6 blank lines instead
+  of 8, with a thud on channel 2), not ANTIC. `regs` and `dump` of the
+  display list at those frames showed it; compare a replay up to where
+  its random events part.
 - **mDNS names drift** between the two boards (`atari-xl`, `-2`, `-3`, ...)
   and the Mac's cache keeps old ones: check `board.name` in the status.
 
@@ -247,8 +256,33 @@ Lee). Each file's header comment has the details.
   patch: disks through POKEY; set even when empty, so unset it to get the
   patch back), `XL_SCRIPT` (type, key,
   start/select/option/shift/ctrl/break, joy, shot, text, insert, eject,
-  reset, warm, peek, dump, flush; lines up to 1024 characters), `XL_TEXT`,
-  `XL_WAV`, `XL_TRACE`, `XL_STATUS`, `XL_SIOLOG`.
+  reset, warm, peek, dump, poke (main RAM), regs (ANTIC, GTIA, POKEY, the
+  display list), flush; lines up to 1024 characters), `XL_TEXT`,
+  `XL_WAV`, `XL_TRACE`, `XL_STATUS`, `XL_SIOLOG` (each drive command, either
+  path, with its frame and cycle).
+- **Both SIO paths, one game** (`tools/sioreplay.py <xl_host> <os.rom>
+  <disk.atr> <script> <out>`, 2026-12-03): the script is the patched run's;
+  the POKEY run's commands move later by each disk burst's extra time
+  (from `XL_SIOLOG`'s cycles, repeated until the shifts settle). Jumpman
+  (Epyx, 1983; P/M graphics, the joystick, sound): SELECT 1900, OPTION
+  1960, START 2020, `type 1` at 2080 (one player: level 1 loads), then
+  the joystick from 2650. Both paths give the same 196 drive commands in
+  order: the boot (a status and 179 reads) 0.45 s patched against 13.73 s
+  through POKEY, level 1's 16 sectors 0 against 1.12 s; 74.6 ms a sector,
+  the serial bus's floor 71.9 ms (both frames at 19,040 baud, ACK and
+  Complete), the OS's handling the rest. So the POKEY run is 666 frames
+  behind from the title and 726 in play. The same screens in the same
+  order (loading, EPYX presents, the title and its attract run, the
+  options, level 1); the title's music the same (each frame's loudness
+  correlates 0.90, the same level). Pictures: 9 of 81 identical, the
+  others mostly a few hundred pixels (RTCLOK, RANDOM, a VBI that ran on
+  during the POKEY run's load). In play the runs part: RANDOM (from the
+  cycles since power-on) times Jumpman's bullets, and in the POKEY run
+  one hits him at ~2840 and he falls (see the lessons). RAM after the
+  boot differs only in RTCLOK, the OS's SIO variables ($30-$3B, CDTMA1,
+  the command frame at $23A: the patch never sets them), the stack and a
+  few of the game's counters; POKEY's AUDF3 keeps $28 from the baud rate
+  (AUDC3 0: silent).
 - **Regression pictures**: BASIC READY, the Self Test, DOS 2.5 (with and
   without the patch), MyDOS, and demos, compared pixel for pixel after
   changes for speed.
@@ -264,7 +298,7 @@ Lee). Each file's header comment has the details.
   GRAPHICS 11, the Self Test and its memory test, a demo disk booting from
   D1:, the setup screen, the web page and its API (status, disks, drives).
 - Not verified yet: sound by ear, a BLE keyboard on the Atari, joysticks,
-  the Tab5 Keyboard, games.
+  the Tab5 Keyboard, games on the board (Jumpman on the host only).
 - **Free disk space** (web page, `space.c`): Atari DOS 2.0/2.5 and MyDOS
   VTOCs, SpartaDOS, through `disk_sector()`, counted at insert, eject and
   after a flush. Host: DOS 2.5's FREE SECTORS (628, 968 enhanced); Tab5

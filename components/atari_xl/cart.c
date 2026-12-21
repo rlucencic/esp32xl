@@ -33,9 +33,7 @@ static struct {
 } cart;
 
 static char s_error[96];
-static const uint8_t s_open_bus[256] = {
-    [0 ... 255] = 0xFF          /* nothing drives the bus */
-};
+static uint8_t s_open_bus[256];     /* nothing drives the bus: FFh (filled at reset; written never) */
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -273,6 +271,7 @@ static bool rd5(void)
 
 void cart_reset(void)
 {
+    memset(s_open_bus, 0xFF, sizeof(s_open_bus));
     cart.state = cart.type == OSS_M091 ? 1 : cart.type == ATMAX1024_OLD ? 0x7f : 0;
     gtia.trig[3] = rd5();
 }
@@ -384,7 +383,7 @@ uint8_t *cart_page(unsigned p)
     case XEGS64_8F:
         if (p >= 0xA0) return cart.image + cart.size - 8192 + in8;
         /* banks 8-15 select a bank; 0-7 leave $8000-$9FFF unconnected */
-        return cart.state & 8 ? cart.image + (cart.state & 7) * 8192 + in8 : (uint8_t *)s_open_bus;
+        return cart.state & 8 ? cart.image + (cart.state & 7) * 8192 + in8 : s_open_bus;
     default:
         if (is_mega(cart.type)) {
             if (cart.state & 0x80) return NULL;

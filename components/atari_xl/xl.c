@@ -60,6 +60,14 @@ static void update_map(void)
             w = s_junk;
             a = r;
         }
+        if (p >= 0x80 && p < 0xC0) {
+            uint8_t *rom = cart_page(p);
+            if (rom) {
+                r = rom;
+                a = rom;
+                w = s_junk;
+            }
+        }
         if (p >= 0xD0 && p < 0xD8) {
             r = w = NULL;                   /* I/O */
             a = s_ff;
@@ -171,7 +179,10 @@ static uint8_t XL_HOT bus_read(void *ctx, uint16_t a)
     case 0xD2: return pokey_read(a);
     case 0xD3: return pia_read(a);
     case 0xD4: return antic_read(a);
-    default: return 0xFF;                   /* PBI, cartridge control, nothing */
+    case 0xD5:
+        if (cart_access(a, -1)) update_map();
+        return 0xFF;
+    default: return 0xFF;
     }
 }
 
@@ -188,6 +199,9 @@ static void XL_HOT bus_write(void *ctx, uint16_t a, uint8_t v)
     case 0xD2: pokey_write(a, v); break;
     case 0xD3: pia_write(a, v); break;
     case 0xD4: antic_write(a, v); break;
+    case 0xD5:
+        if (cart_access(a, v)) update_map();
+        break;
     default: break;
     }
 }
@@ -383,6 +397,7 @@ void xl_reset(void)
     memset(xl.cfg.ram, 0, xl.cfg.model == XL_MODEL_130XE ? 128 * 1024 : 64 * 1024);
     antic_reset();
     gtia_reset();
+    cart_reset();
     pokey_reset();
     sio_reset();
     pia_reset();

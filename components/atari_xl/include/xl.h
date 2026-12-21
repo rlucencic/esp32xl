@@ -64,6 +64,16 @@ typedef struct {
     int sio_led;                /* drive busy, -1 none */
 } xl_status_t;
 
+/* Change cartridges while stopped. Follow a successful change with
+ * xl_init() or xl_reset() before resuming the CPU. */
+bool xl_cart_insert(const char *path);
+void xl_cart_eject(void);
+const char *xl_cart_path(void);
+/* The inserted cartridge's kind ("XEGS", "Williams 64 KB" ...), NULL: none */
+const char *xl_cart_type(void);
+/* Why the last xl_cart_insert() refused the file */
+const char *xl_cart_error(void);
+
 bool xl_init(const xl_config_t *config);
 void xl_reset(void);            /* power off and on */
 void xl_warm_reset(void);       /* the Reset key (the next frame) */

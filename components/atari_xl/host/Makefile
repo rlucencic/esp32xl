@@ -41,3 +41,10 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all clean
+
+.PHONY: test-cart
+test-cart: $(BUILD)/test_cart
+	./$(BUILD)/test_cart
+
+$(BUILD)/test_cart: test_cart.c $(XL_OBJS)
+	$(CC) $(CFLAGS) $^ -lm -lpthread -o $@

@@ -5,8 +5,8 @@ off: 6502C on the shared 6502 core with ANTIC's DMA cycles taken from it,
 ANTIC (all modes, scrolling, DLIs), GTIA (P/M, priority logic, collisions,
 GTIA modes 9/10/11), POKEY (sound, timers, keyboard, serial port), the PIA
 (XL memory control, 130XE banks). Drives D1: and D2: on the SIO bus (1050
-with double density), ATR/XFD images, an LVGL setup screen, a web page for
-images and live status. ESP-IDF v5.5.6, C.
+with double density), ATR/XFD images, cartridges (.CAR, raw 8/16 KB), an
+LVGL setup screen, a web page for images and live status. ESP-IDF v5.5.6, C.
 
 The board side (tasks, LCD, touch, SD, WiFi, BLE, setup screen, web page,
 console) and the 6502 core (`components/m6502`) are the shared library in
@@ -196,6 +196,22 @@ Lee). Each file's header comment has the details.
   `boot_stride`, `data_start`). Writes mark the image dirty; `main.c`
   flushes every 2 s. `xl_disk_create()`: zeroed images (90/130/180 KB) for
   DOS to format.
+- `cart.c` (2026-12-21; Codex's slot, MAC/65 and the OSS kinds, then the
+  bank-switched ones): the left slot's image in PSRAM, `cart_page()` the
+  pages $80-$BF it drives for the CPU and ANTIC (NULL: RAM or BASIC
+  stays), `cart_access()` the $D5xx accesses (CCTL) by each kind's rule,
+  atari800's (`src/cartridge.c`, the .CAR format's numbering): by the
+  address on a read or a write (Williams, Express $D57x, Diamond $D5Dx,
+  SpartaDOS X $D5Ex/$D5Fx, Atarimax, Turbosoft, DB, OSS), by the value
+  written (XEGS, Switchable XEGS bit 7 off, MegaCart's 16 KB banks,
+  Atrax), Phoenix and Blizzard off at any access till a reset; XEGS
+  64 KB banks 8-15 leaves $8000-$9FFF open (FFh) for 0-7. TRIG3 (RD5)
+  follows whether $A000-$BFFF is the cartridge's. A .CAR's checksum is
+  checked; raw images only at 8 and 16 KB (MAC/65's three dumps by their
+  signature), bigger raw ones refused (the size doesn't say the banking);
+  5200 and right-slot types refused with the reason (`xl_cart_error()`,
+  the front end's message); `xl_cart_type()` names the kind (the web
+  page's drive row). The Program slot and a cartridge exclude each other.
 - `xex.c`: Atari DOS binary files (.XEX .COM .EXE) without DOS
   (`docs/xex-launch-2026-12-03.md`). `xl_xex_launch()` power-cycles with
   BASIC off (OPTION held, released at the take-over); the OS's first D1:
@@ -213,10 +229,11 @@ Lee). Each file's header comment has the details.
 ## Persistent state
 
 - NVS `atarixl`: `model` (0 800XL, 1 130XE), `tv` (0 PAL, 1 NTSC), `basic`,
-  `joystick` (port 1 or 2). NVS `xldisks`: D1:, D2: and the Program slot's
-  files (a program there launches at each start, as a disk in D1: boots).
+  `joystick` (port 1 or 2). NVS `xldisks`: D1:, D2:, the Program slot's and
+  the cartridge's files (a program there launches at each start, as a disk
+  in D1: boots).
 - SD card: `xl/` (all images; made if missing), `xl/roms/` (overrides of
-  the flashed ROMs);
+  the flashed ROMs, and cartridges);
   new blank disks are `BLANKnnnn.atr`. Until 2026-11-17 `atari/` and a
   shared `roms/`: esp32emu's `tools/sd_folders.ps1` moves an old card's
   files.
@@ -398,6 +415,19 @@ Lee). Each file's header comment has the details.
   0 26% → 24%, core 1 69% → 68%). Then the final build on both: the
   midline picture the host's (PAL), Henry's House and Monochrome Demo the
   host's but for their animation's phase.
+- **Cartridges** (`make -C components/atari_xl/host test-cart`, made
+  images, no ROMs: each 4 KB block holds its number): standard 8/16 KB,
+  OSS M091/034M/043M (Codex's), XEGS 32-128 KB and 256 KB, Switchable XEGS
+  (bit 7 off, RD5 with it), XEGS banks 8-15 (open bus), MegaCart 128 KB,
+  Williams 64 KB (reads and writes, off), Express ($D57x only), SpartaDOS
+  X 128 KB, Atarimax 1 MB old (bank 127 at reset), Phoenix (off till a
+  reset); refused: a bad checksum, 5200, right slot, an unknown type, a
+  raw 32 KB image, the cartridge before kept. sdlxl (2026-12-21,
+  headless): a made XEGS 32 KB .CAR from the command line runs (its code
+  selects bank 2 and shows its byte as the background: orange), the web
+  status names "XEGS", ejecting gives BASIC's READY, a raw 32 KB .rom is
+  refused with the reason. MAC/65 v1.00-1.02 assembled a program in sdlxl
+  (Codex, 2026-12-21).
 - **Regression pictures**: BASIC READY, the Self Test, DOS 2.5 (with and
   without the patch), MyDOS, and demos, compared pixel for pixel after
   changes for speed.
@@ -426,7 +456,11 @@ Lee). Each file's header comment has the details.
 
 ## Open items
 
-- No cartridges, `.CAS`, `.ATX`/`.PRO`; no cassette, printer, 850.
+- No `.CAS`, `.ATX`/`.PRO`; no cassette, printer, 850. Cartridges: not on
+  the boards yet; no SIC!, The!Cart, RAM carts, AST, Ultracart, aDawliah,
+  Blizzard 4/32, Williams 16 KB, decoded Atrax, the 800's right slot, a
+  piggyback under SpartaDOS X; raw images over 16 KB need a .CAR (no
+  manual type choice).
   Programs (`.XEX`) load without DOS: those that open files through D:
   need a DOS disk (the file on it, DUP's L).
 - ANTIC's other registers are read as a line begins (mid-line HSCROL,

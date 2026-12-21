@@ -387,7 +387,7 @@ static const emu_choice_t choices[] = {
  * file loaded at the OS's boot without DOS (xl_xex_launch()). It is read
  * into PSRAM for the load and freed once RUN begins.
  */
-enum { DRIVE_PROGRAM = XL_DRIVES, DRIVES };
+enum { DRIVE_PROGRAM = XL_DRIVES, DRIVE_CART, DRIVES };
 
 static uint8_t *s_xex;                  /* the program's file while it loads */
 #define XEX_MAX     (1024 * 1024)
@@ -405,6 +405,14 @@ static bool is_program(const char *name)
 
 static bool accepts(int drive, const char *name)
 {
+    if (drive == DRIVE_CART) {
+        const char *base = strrchr(name, '/');
+        base = base ? base + 1 : name;
+        const char *win = strrchr(base, '\\');
+        if (win) base = win + 1;
+        return (has_ext(base, ".car") || has_ext(base, ".rom") || has_ext(base, ".bin")) &&
+               strcasecmp(base, rom_store_name(ROM_OS)) && strcasecmp(base, rom_store_name(ROM_BASIC));
+    }
     return drive == DRIVE_PROGRAM ? is_program(name) : has_ext(name, ".atr") || has_ext(name, ".xfd");
 }
 
@@ -452,10 +460,26 @@ static bool insert(int drive, const char *path)
         return false;
     }
     if (drive == DRIVE_PROGRAM) {
+        if (xl_cart_path()) {
+            emu_set_message("A cartridge is in: eject it before launching a program.");
+            return false;
+        }
         if (s_started && !launch(path)) {
             return false;
         }
         snprintf(s_program, sizeof(s_program), "%s", path);
+        return true;
+    }
+    if (drive == DRIVE_CART) {
+        if (s_program[0]) {
+            emu_set_message("A program is in the Program slot: eject it before a cartridge.");
+            return false;
+        }
+        if (!xl_cart_insert(path)) {
+            emu_set_message(xl_cart_error());
+            return false;
+        }
+        if (s_started) xl_reset();
         return true;
     }
     return xl_disk_insert(drive, path);
@@ -465,6 +489,11 @@ static void eject(int drive)
 {
     if (drive == DRIVE_PROGRAM) {
         s_program[0] = 0;               /* (what runs runs on: a power cycle boots plainly) */
+    } else if (drive == DRIVE_CART) {
+        if (xl_cart_path()) {
+            xl_cart_eject();
+            if (s_started) xl_reset();
+        }
     } else {
         xl_disk_eject(drive);
     }
@@ -475,16 +504,17 @@ static const char *path(int drive)
     if (drive == DRIVE_PROGRAM) {
         return s_program[0] ? s_program : NULL;
     }
-    return xl_disk_path(drive);
+    return drive == DRIVE_CART ? xl_cart_path() : xl_disk_path(drive);
 }
 
 static bool write_protected(int drive)
 {
-    return drive == DRIVE_PROGRAM || xl_disk_write_protected(drive);
+    return drive >= XL_DRIVES || xl_disk_write_protected(drive);
 }
 
-static const char *const extensions[] = { ".atr", ".xfd", ".xex", ".com", ".exe", NULL };
-static const char *const drive_names[] = { "D1:", "D2:", "Program" };
+static const char *const extensions[] = { ".atr", ".xfd", ".xex", ".com", ".exe", ".car", ".rom", ".bin", NULL };
+static const char *const cart_extensions[] = { ".car", ".rom", ".bin", NULL };
+static const char *const drive_names[] = { "D1:", "D2:", "Program", "Cartridge" };
 static const disks_size_t sizes[] = {
     { XL_DISK_SD_BYTES, "90 KB single density" },
     { XL_DISK_ED_BYTES, "130 KB enhanced density (1050)" },
@@ -494,8 +524,9 @@ static const disks_size_t sizes[] = {
 static const disks_config_t disks = {
     .folder = "xl",
     .extensions = extensions,
-    .description = "Disks (.ATR .XFD), programs (.XEX)",
-    .title = "Disk drives and program",
+    .cart_extensions = cart_extensions,
+    .description = "Disks, programs and cartridges (.CAR .ROM .BIN)",
+    .title = "Disks, program and cartridge",
     .button = "Disks",
     .nvs_namespace = "xldisks",
     .drives = DRIVES,
@@ -848,6 +879,7 @@ static void status(emu_json_t *j, int section)
         }
     }
     emu_json_drive(j, drive_names[DRIVE_PROGRAM], program, true, false, 0, 0, program ? text : NULL);
+    emu_json_drive(j, drive_names[DRIVE_CART], disks_name(DRIVE_CART), true, false, 0, 0, xl_cart_type());
 }
 
 /* ---- Console ---- */

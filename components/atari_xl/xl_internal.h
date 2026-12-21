@@ -242,3 +242,8 @@ bool disk_flush(disk_t *d);
 
 /* Worked out again from xl_disks[drive]; emulation stopped */
 void space_update(int drive);
+
+/* cart.c: $D5xx access, value -1 for a read */
+void cart_reset(void);
+bool cart_access(uint16_t addr, int value);
+uint8_t *cart_page(unsigned page);

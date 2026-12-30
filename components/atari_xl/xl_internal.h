@@ -211,19 +211,28 @@ void xex_warm_reset(void);              /* the Reset key: the loader stops watch
  */
 bool xex_sio_stop(m6502_t *cpu);
 
-/* ---- disk.c: ATR/XFD images ---- */
+/* ---- disk.c: ATR/XFD/ATX/PRO images ---- */
+
+typedef enum { DISK_RAW = 0, DISK_ATR, DISK_ATX, DISK_PRO } disk_kind_t;
 
 typedef struct {
     char path[192];
-    uint8_t *data;                      /* the sectors (no header) */
+    uint8_t *data;                      /* flat sectors (ATR/XFD) or raw image bytes (ATX/PRO) */
     uint32_t size;                      /* bytes of data */
     uint32_t capacity;                  /* bytes allocated */
     uint16_t sector_size;               /* 128 or 256 */
     uint32_t sectors;
     uint16_t boot_stride;               /* sectors 1-3 (128 bytes each) are this far apart */
     uint32_t data_start;                /* sector 4 begins here (384, or 768 in a padded image) */
+    disk_kind_t kind;
     bool atr;
     bool read_only, dirty;
+    uint8_t last_fdc_status;            /* inverted 1050 WD2793 status (0xFF = OK) */
+    uint8_t spt;                        /* sectors per track for ATX/PRO (18 or 26) */
+    uint32_t atx_track_off[44];         /* ATX: file offset of each track chunk (0 = absent) */
+    uint32_t atx_track_size[44];        /* ATX: size of each track chunk */
+    uint32_t prng;                      /* weak/fuzzy sector PRNG */
+    uint32_t phantom_seq;               /* counter for cycling phantom/duplicate sectors */
     uint32_t reads, writes;
     uint16_t last_sector;
 } disk_t;
@@ -232,8 +241,12 @@ extern disk_t xl_disks[XL_DRIVES];
 
 bool disk_load(disk_t *d, const char *path);
 void disk_unload(disk_t *d);
-/* A sector's bytes (1-based number), NULL if out of range */
+/* A sector's bytes (1-based number), NULL if out of range (ATR/XFD only) */
 uint8_t *disk_sector(disk_t *d, uint32_t sector, int *len);
+/* Read any format (ATR/XFD/ATX/PRO) into `out` (up to 512 bytes); returns false if
+ * out of range or RNF. `fdc_status` receives inverted WD2793 status (0xFF = OK).
+ */
+bool disk_read_sector(disk_t *d, uint32_t sector, uint8_t *out, int *len, uint8_t *fdc_status);
 /* Format to this geometry (data all zeros) */
 bool disk_format(disk_t *d, uint16_t sector_size, uint32_t sectors);
 bool disk_flush(disk_t *d);

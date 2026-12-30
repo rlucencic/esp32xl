@@ -144,7 +144,7 @@ static void status_frame(int drive, uint8_t out[4])
         }
     }
     out[0] = s;
-    out[1] = d && d->read_only ? 0xBF : 0xFF;
+    out[1] = d ? (uint8_t)(d->last_fdc_status & (d->read_only ? 0xBF : 0xFF)) : 0xFF;
     out[2] = 0xE0;
     out[3] = 0x00;
 }
@@ -222,18 +222,26 @@ static void command(void)
         break;
     }
     case 0x52: {                            /* read */
+        uint8_t sbuf[512];
         int len = 0;
-        uint8_t *p = disk_sector(d, sio.aux, &len);
-        if (!p) {
-            sio.status[drive] |= 0x01;
-            send(CHK_NAK, ack);
+        uint8_t fst = 0xFF;
+        if (!disk_read_sector(d, sio.aux, sbuf, &len, &fst)) {
+            sio.status[drive] |= 0x04;
+            send(CHK_ACK, ack);
+            send(CHK_ERROR, complete);
+            send_frame(sbuf, len ? len : d->sector_size);
             break;
         }
         d->reads++;
         d->last_sector = sio.aux;
         send(CHK_ACK, ack);
-        send(CHK_COMPLETE, complete);
-        send_frame(p, len);
+        if (fst != 0xFF) {
+            sio.status[drive] |= 0x04;
+            send(CHK_ERROR, complete);
+        } else {
+            send(CHK_COMPLETE, complete);
+        }
+        send_frame(sbuf, len);
         break;
     }
     case 0x50:                              /* put */
@@ -495,17 +503,23 @@ bool sio_patch(m6502_t *cpu)
         sio.busy_until = xl_now() + us(20000);
         switch (cmd) {
         case 0x52: {                        /* read */
+            uint8_t sbuf[512];
             int len = 0;
-            uint8_t *p = disk_sector(d, aux, &len);
-            if (!p) {
+            uint8_t fst = 0xFF;
+            bool ok = disk_read_sector(d, aux, sbuf, &len, &fst);
+            if (!ok && aux > d->sectors) {
                 result = 0x8B;              /* NAK */
                 break;
             }
             for (int i = 0; i < bytes && i < len; i++) {
-                put_byte(buf + i, p[i]);
+                put_byte(buf + i, sbuf[i]);
             }
             d->reads++;
             d->last_sector = aux;
+            if (!ok || fst != 0xFF) {
+                sio.status[drive] |= 0x04;
+                result = 0x90;              /* device / FDC error */
+            }
             break;
         }
         case 0x50:

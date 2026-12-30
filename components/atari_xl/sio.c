@@ -16,6 +16,8 @@
  * emulation stops at its entry), the transfer is done at once from the
  * device control block at $0300 and the routine returns as it would.
  */
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "xl_internal.h"
 
@@ -377,6 +379,87 @@ static void put_byte(uint16_t a, uint8_t v)
     }
 }
 
+/* ---- Cassette (.CAS) images served via SIO device $60 (C:) ---- */
+
+static struct {
+    uint8_t *data;
+    uint32_t size, pos;
+    char path[256];
+} s_cas;
+
+bool xl_cas_insert(const char *path)
+{
+    xl_cas_eject();
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 8 || sz > 4 * 1024 * 1024) {
+        fclose(f);
+        return false;
+    }
+    uint8_t *buf = malloc((size_t)sz);
+    if (!buf) {
+        fclose(f);
+        return false;
+    }
+    bool ok = fread(buf, 1, (size_t)sz, f) == (size_t)sz && memcmp(buf, "FUJI", 4) == 0;
+    fclose(f);
+    if (!ok) {
+        free(buf);
+        return false;
+    }
+    s_cas.data = buf;
+    s_cas.size = (uint32_t)sz;
+    s_cas.pos = 0;
+    snprintf(s_cas.path, sizeof(s_cas.path), "%s", path);
+    return true;
+}
+
+void xl_cas_eject(void)
+{
+    free(s_cas.data);
+    s_cas.data = NULL;
+    s_cas.size = s_cas.pos = 0;
+    s_cas.path[0] = 0;
+}
+
+const char *xl_cas_path(void)
+{
+    return s_cas.data ? s_cas.path : NULL;
+}
+
+void xl_cas_rewind(void)
+{
+    s_cas.pos = 0;
+}
+
+static bool cas_next_record(const uint8_t **rec, uint16_t *rec_len)
+{
+    if (!s_cas.data) {
+        return false;
+    }
+    while (s_cas.pos + 8 <= s_cas.size) {
+        const uint8_t *h = s_cas.data + s_cas.pos;
+        uint16_t len = (uint16_t)(h[4] | ((uint16_t)h[5] << 8));
+        uint32_t next = s_cas.pos + 8u + len;
+        if (next > s_cas.size) {
+            s_cas.pos = s_cas.size;
+            return false;
+        }
+        s_cas.pos = next;
+        if (memcmp(h, "data", 4) == 0 && len > 0) {
+            *rec = h + 8;
+            *rec_len = len;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool sio_patch(m6502_t *cpu)
 {
     uint8_t dev = xl_peek(0x300) + xl_peek(0x301) - 1;
@@ -394,7 +477,18 @@ bool sio_patch(m6502_t *cpu)
         XL_LOG("sio patch: device $%02X command $%02X aux %u bytes %u buffer $%04X (frame %u, cycle %llu)", dev, cmd,
                aux, bytes, buf, (unsigned)xl.frames, (unsigned long long)xl_now());
     }
-    if (!d) {
+    if (dev == 0x60 && cmd == 0x52) {       /* C: cassette read record */
+        const uint8_t *rec = NULL;
+        uint16_t rlen = 0;
+        if (cas_next_record(&rec, &rlen)) {
+            for (uint16_t i = 0; i < bytes; i++) {
+                put_byte(buf + i, i < rlen ? rec[i] : 0);
+            }
+            result = 0x01;
+        } else {
+            result = 0x8A;                  /* EOF / no cassette */
+        }
+    } else if (!d) {
         result = 0x8A;                      /* timeout: no drive */
     } else {
         busy(drive);

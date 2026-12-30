@@ -79,6 +79,12 @@ typedef struct {
 bool xl_cart_insert(const char *path);
 void xl_cart_eject(void);
 const char *xl_cart_path(void);
+
+/* Cassette (.CAS) images served through SIO device $60 (C:) */
+bool xl_cas_insert(const char *path);
+void xl_cas_eject(void);
+const char *xl_cas_path(void);
+void xl_cas_rewind(void);
 /* The inserted cartridge's kind ("XEGS", "Williams 64 KB" ...), NULL: none */
 const char *xl_cart_type(void);
 /* Why the last xl_cart_insert() refused the file */

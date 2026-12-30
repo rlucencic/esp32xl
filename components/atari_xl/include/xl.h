@@ -35,6 +35,15 @@ typedef enum {
     XL_TV_NTSC,                 /* 262 lines, 59.92 Hz, 1.790 MHz */
 } xl_tv_t;
 
+/* NTSC high-res (ANTIC modes 2/3/F) colour artifacting: alternating hires
+ * pixels on a colour clock produce blue/brown (or brown/blue) chroma
+ */
+typedef enum {
+    XL_ARTIFACT_OFF,
+    XL_ARTIFACT_BLUE_BROWN,
+    XL_ARTIFACT_BROWN_BLUE,
+} xl_artifact_t;
+
 /* The picture: colour clocks 32-223 as hires pixels (two per colour
  * clock; 34-221 are visible, the rest is black) and scan lines 8-247, the
  * most ANTIC ever displays. Each pixel is an Atari colour number (hue in
@@ -47,6 +56,7 @@ typedef enum {
 typedef struct {
     xl_model_t model;
     xl_tv_t tv;
+    xl_artifact_t artifacts;    /* NTSC high-res artifacting (XL_ARTIFACT_OFF = 0) */
     bool basic;                 /* BASIC on (else OPTION is held while the OS starts) */
     bool sio_patch;             /* serve the OS's SIO calls for the drives directly */
     uint8_t *ram;               /* 64 KB (800XL) or 128 KB (130XE) */
@@ -105,6 +115,7 @@ typedef struct {
 void xl_get_chips(xl_chips_t *chips);
 uint8_t xl_peek(uint16_t address);  /* as the CPU sees it, no side effects */
 void xl_set_sio_patch(bool on);
+void xl_set_artifacts(xl_artifact_t artifacts);
 
 /* ---- Screen ---- */
 

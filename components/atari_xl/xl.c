@@ -486,6 +486,12 @@ void xl_set_sio_patch(bool on)
     xl.sio_patch = on;
 }
 
+void xl_set_artifacts(xl_artifact_t artifacts)
+{
+    xl.cfg.artifacts = artifacts;
+    gtia_forget_lines();
+}
+
 void xl_get_status(xl_status_t *s)
 {
     s->frames = xl.frames;

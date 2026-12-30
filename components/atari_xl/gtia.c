@@ -378,6 +378,20 @@ static void draw_to(int to)
     uint8_t ctab[6] = {
         col[8], col[4], col[5], col[6], col[7], (uint8_t)((col[6] & 0xF0) | (col[5] & 0x0E)),
     };
+    bool artifact = antic.hires && xl.cfg.tv == XL_TV_NTSC && xl.cfg.artifacts != XL_ARTIFACT_OFF;
+    uint8_t art_a = 0, art_b = 0;
+    if (artifact) {
+        uint8_t lum = (uint8_t)((((col[6] & 0x0E) + (col[5] & 0x0E) + 2) >> 1) & 0x0E);
+        uint8_t blue = (uint8_t)(0x80 | lum);
+        uint8_t brown = (uint8_t)(0x20 | lum);
+        if (xl.cfg.artifacts == XL_ARTIFACT_BLUE_BROWN) {
+            art_a = blue;
+            art_b = brown;
+        } else {
+            art_a = brown;
+            art_b = blue;
+        }
+    }
     const uint8_t *pfp = antic.pf;
     if (!gtia.objects) {
         /* two pixels at a time: a colour clock's pair of codes is one index */
@@ -386,6 +400,10 @@ static void draw_to(int to)
             for (int c1 = 0; c1 < 6; c1++) {
                 pair[c0 | c1 << 3] = ctab[c0] | ctab[c1] << 8;
             }
+        }
+        if (artifact) {
+            pair[PF_HIRES_ON | (PF_2 << 3)] = (uint16_t)(art_a | (art_a << 8));
+            pair[PF_2 | (PF_HIRES_ON << 3)] = (uint16_t)(art_b | (art_b << 8));
         }
         const uint16_t *src = (const uint16_t *)pfp + xa / 2;
         uint16_t *dst = (uint16_t *)(row + xa);
@@ -402,8 +420,14 @@ static void draw_to(int to)
         uint8_t c0 = pfp[x], c1 = pfp[x + 1];
         uint8_t m = s_pm[cc - CC_FIRST];
         if (!m) {
-            row[x] = ctab[c0];
-            row[x + 1] = ctab[c1];
+            if (artifact && c0 == PF_HIRES_ON && c1 == PF_2) {
+                row[x] = row[x + 1] = art_a;
+            } else if (artifact && c0 == PF_2 && c1 == PF_HIRES_ON) {
+                row[x] = row[x + 1] = art_b;
+            } else {
+                row[x] = ctab[c0];
+                row[x + 1] = ctab[c1];
+            }
             continue;
         }
         uint8_t players = m & 15, missiles = m >> 4;
